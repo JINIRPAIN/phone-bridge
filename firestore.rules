@@ -1,0 +1,103 @@
+rules_version = '2';
+
+// Assumed Data Model:
+// - Collection devices/{deviceId}: ownerId: string (required, <=128), deviceName: string (required, <=120), manufacturer: string (<=80), model: string (<=80), androidVersion: string (<=32), sdkInt: number, isOnline: bool (required), batteryLevel: number, screenWidth: number, screenHeight: number, activePackage: string (<=160), accessibilityEnabled: bool, storageEnabled: bool, createdAt: number (required), lastSeenAt: number (required). Managed solely by backend Admin SDK.
+// - Collection deviceSecrets/{deviceId}: ownerId: string (<=128), secretHash: string (<=64), createdAt: number. Server-only Admin SDK collection.
+// - Collection pairingCodes/{code}: ownerId: string (<=128), expiresAt: number, createdAt: number. Server-only Admin SDK collection.
+// - Collection apiKeys/{keyId}: ownerId: string (required, <=128), label: string (required, <=80), keyPrefix: string (required, <=20), createdAt: number (required), lastUsedAt: number. Managed solely by backend Admin SDK.
+// - Collection apiKeyHashes/{keyHash}: ownerId: string (<=128), keyId: string (<=64), createdAt: number. Server-only Admin SDK collection.
+// - Collection automations/{automationId}: ownerId: string (required, immutable, <=128), title: string (required, 1..80), actionType: string (required, enum), targetValue: string (required, 1..240), payloadText: string (required, <=2000), createdAt: number (required, immutable).
+// - Collection commandLogs/{logId}: ownerId: string (required, <=128), deviceId: string (<=64), action: string (<=64), source: string (<=16), status: string (<=16), summary: string (<=240), createdAt: number (required). Managed solely by backend Admin SDK.
+//
+// Access Matrix:
+// - devices/{deviceId} -> get/list: owner (resource.data.ownerId == request.auth.uid); create/update/delete: server only (false)
+// - deviceSecrets/{deviceId} -> get/list/create/update/delete: server only (false)
+// - pairingCodes/{code} -> get/list/create/update/delete: server only (false)
+// - apiKeys/{keyId} -> get/list: owner (resource.data.ownerId == request.auth.uid); create/update/delete: server only (false)
+// - apiKeyHashes/{keyHash} -> get/list/create/update/delete: server only (false)
+// - automations/{automationId} -> get/list: owner; create: owner (ownerId == request.auth.uid, valid schema); update: owner (ownerId & createdAt immutable, valid schema); delete: owner
+// - commandLogs/{logId} -> get/list: owner (resource.data.ownerId == request.auth.uid); create/update/delete: server only (false)
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isResourceOwner() {
+      return isAuthenticated() && resource.data.ownerId == request.auth.uid;
+    }
+
+    function isValidAutomation(data) {
+      return hasRequiredFields(['ownerId', 'title', 'actionType', 'targetValue', 'payloadText', 'createdAt'])
+        && hasOnlyAllowedFields(['ownerId', 'title', 'actionType', 'targetValue', 'payloadText', 'createdAt'])
+        && data.ownerId is string
+        && data.ownerId.size() >= 1
+        && data.ownerId.size() <= 128
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 80
+        && data.actionType is string
+        && data.actionType in ['open_app', 'write_note', 'global_action', 'list_dir']
+        && data.targetValue is string
+        && data.targetValue.size() >= 1
+        && data.targetValue.size() <= 240
+        && data.payloadText is string
+        && data.payloadText.size() <= 2000
+        && data.createdAt is number
+        && data.createdAt > 0
+        && data.createdAt <= request.time.toMillis() + 86400000;
+    }
+
+    match /devices/{deviceId} {
+      allow get, list: if isResourceOwner();
+      allow create, update, delete: if false;
+    }
+
+    match /deviceSecrets/{deviceId} {
+      allow read, write: if false;
+    }
+
+    match /pairingCodes/{code} {
+      allow read, write: if false;
+    }
+
+    match /apiKeys/{keyId} {
+      allow get, list: if isResourceOwner();
+      allow create, update, delete: if false;
+    }
+
+    match /apiKeyHashes/{keyHash} {
+      allow read, write: if false;
+    }
+
+    match /automations/{automationId} {
+      allow get, list: if isResourceOwner();
+      allow create: if isAuthenticated()
+        && request.resource.data.ownerId == request.auth.uid
+        && isValidAutomation(request.resource.data);
+      allow update: if isResourceOwner()
+        && areImmutableFieldsUnchanged(['ownerId', 'createdAt'])
+        && isValidAutomation(request.resource.data);
+      allow delete: if isResourceOwner();
+    }
+
+    match /commandLogs/{logId} {
+      allow get, list: if isResourceOwner();
+      allow create, update, delete: if false;
+    }
+  }
+}

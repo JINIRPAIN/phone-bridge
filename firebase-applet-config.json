@@ -1,0 +1,11 @@
+{
+  "apiKey": "AIzaSyC2Qmr5PzvMdRTggdfTjBpU29jxZcEwXNo",
+  "appId": "1:1049224351255:web:d96fabf93c1068e300d652",
+  "authDomain": "extreme-plane-v4flp.firebaseapp.com",
+  "messagingSenderId": "1049224351255",
+  "projectId": "extreme-plane-v4flp",
+  "projectNumber": "1049224351255",
+  "storageBucket": "extreme-plane-v4flp.firebasestorage.app",
+  "version": "2",
+  "firestoreDatabaseId": "phone-bridge-db"
+}

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">جسر الهاتف الذكي</string>
+    <string name="accessibility_label">جسر الهاتف الذكي (الشاشة والتحكم)</string>
+    <string name="accessibility_description">يسمح لخدمة جسر الهاتف الذكي بالتقاط الشاشة وقراءة العناصر والتفاعل معها تلقائياً عند اتصالك بلوحة التحكم الخاصة بك.</string>
+    <string name="default_server_url">https://phone-bridge-1049224351255.europe-west3.run.app</string>
+</resources>

@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>جسر الهاتف الذكي — رؤية الشاشة، إدارة الملفات، وربط الذكاء الاصطناعي</title>
+  <meta name="description" content="اربط هاتفك الأندرويد سحابياً ومباشرة مع تطبيقات الذكاء الاصطناعي ولوحة التحكم لرؤية الشاشة والتفاعل معها وقراءة وكتابة الملفات تلقائياً." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand-group">
+      <div class="brand-mark" aria-hidden="true">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <rect x="6" y="2" width="12" height="20" rx="2.5"></rect>
+          <path d="M10 18h4"></path>
+          <path d="M9 10l3-3 3 3"></path>
+          <path d="M12 7v6"></path>
+        </svg>
+      </div>
+      <div>
+        <h1 class="brand-title">جسر الهاتف الذكي</h1>
+        <p class="brand-subtitle">تحكم مباشر بالشاشة والملفات وربط فوري مع تطبيقات الذكاء الاصطناعي</p>
+      </div>
+    </div>
+
+    <div class="topbar-actions">
+      <a id="top-download-apk-btn" href="/downloads/phone-bridge.apk" class="btn">
+        تحميل تطبيق الهاتف (APK)
+      </a>
+      <span id="auth-user-label" class="status-pill hidden"></span>
+      <button id="signin-btn" type="button" class="btn btn-primary">تسجيل الدخول عبر Google</button>
+      <button id="signout-btn" type="button" class="btn btn-sm hidden">تسجيل الخروج</button>
+    </div>
+  </header>
+
+  <main class="app-container">
+    <!-- Embedded Preview / Auth Fallback Banner -->
+    <div id="standalone-auth-banner" class="banner hidden" role="alert">
+      <span id="standalone-auth-msg">لإتمام تسجيل الدخول عبر نافذة Google بأمان، افتح التطبيق في تبويب متصفح مستقل.</span>
+      <a id="open-standalone-link" href="#" target="_blank" rel="noopener noreferrer">Open in Browser to Sign In</a>
+    </div>
+
+    <!-- Automated 2-Part Setup Strip -->
+    <section class="setup-strip" aria-label="خطوات ربط الهاتف">
+      <div class="surface-card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">ربط الهاتف آلياً في دقيقتين (بدون أوامر أو كابلات)</h2>
+            <p class="card-desc">يعمل في الخلفية تلقائياً عبر شبكات Wi-Fi و 4G/5G بمجرد الربط لأول مرة.</p>
+          </div>
+          <a id="hero-download-apk-btn" href="/downloads/phone-bridge.apk" class="btn btn-primary">
+            تنزيل PhoneBridge.apk
+          </a>
+        </div>
+
+        <div class="steps-inline">
+          <div class="step-box">
+            <span class="step-num">01</span>
+            <strong>ثبّت ملف APK</strong>
+            <span>افتح هذه الصفحة من هاتفك الأندرويد وحمّل التطبيق الخفيف مباشرة.</span>
+          </div>
+          <div class="step-box">
+            <span class="step-num">02</span>
+            <strong>فعّل مفتاحين لمرة واحدة</strong>
+            <span>خدمة الشاشة والتحكم + صلاحية قراءة وكتابة جميع الملفات.</span>
+          </div>
+          <div class="step-box">
+            <span class="step-num">03</span>
+            <strong>أدخل رمز الـ 6 أرقام</strong>
+            <span>يتصل الهاتف فوراً ويبقى متاحاً لك ولتطبيقات الذكاء الاصطناعي.</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="surface-card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">رمز ربط جهاز جديد</h2>
+            <p class="card-desc">ولّد رمزاً مؤقتاً لإدخاله في تطبيق الهاتف (صالح لمدة 10 دقائق).</p>
+          </div>
+          <button id="generate-pair-code-btn" type="button" class="btn btn-primary">
+            توليد رمز ربط
+          </button>
+        </div>
+
+        <div class="pairing-display">
+          <div>
+            <div id="pairing-code-value" class="pairing-digits">------</div>
+            <small id="pairing-code-expiry" style="color: var(--text-muted);">اضغط «توليد رمز ربط» للبدء</small>
+          </div>
+          <button id="copy-pair-code-btn" type="button" class="btn btn-sm" disabled>نسخ الرمز</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Workspace Navigation & Active Phone Picker -->
+    <div class="workspace-bar">
+      <nav class="tabs-nav" aria-label="أقسام التحكم">
+        <button type="button" class="tab-btn active" data-tab="screen-tab" id="tab-btn-screen">
+          الشاشة والتحكم المباشر
+        </button>
+        <button type="button" class="tab-btn" data-tab="files-tab" id="tab-btn-files">
+          مدير ومحرّر الملفات
+        </button>
+        <button type="button" class="tab-btn" data-tab="ai-mcp-tab" id="tab-btn-mcp">
+          ربط الذكاء الاصطناعي (MCP / API)
+        </button>
+        <button type="button" class="tab-btn" data-tab="automations-tab" id="tab-btn-auto">
+          الاختصارات وسجل النشاط
+        </button>
+      </nav>
+
+      <div class="device-selector-group">
+        <span id="active-device-pill" class="status-pill offline">
+          <span class="dot"></span>
+          <span id="active-device-status-text">لا يوجد هاتف متصل</span>
+        </span>
+        <select id="device-select" class="select" style="width: auto; min-width: 210px;" aria-label="اختيار الهاتف">
+          <option value="">— لا توجد أجهزة مربوطة —</option>
+        </select>
+        <button id="unpair-device-btn" type="button" class="btn btn-danger btn-sm hidden">إلغاء ربط</button>
+      </div>
+    </div>
+
+    <!-- TAB 1: Live Screen & Remote Control -->
+    <section id="screen-tab" class="tab-panel">
+      <div class="screen-workspace">
+        <div class="phone-chassis">
+          <div id="phone-viewport" class="phone-viewport" title="انقر للمس أو اسحب للتمرير على شاشة الهاتف">
+            <img id="phone-screen-img" class="hidden" alt="شاشة الهاتف المباشرة" />
+            <div id="phone-screen-placeholder" class="screen-empty">
+              اربط هاتفك ثم اضغط «تحديث الشاشة» أو فعّل «البث التلقائي» لرؤية الشاشة واللمس المباشر عليها.
+            </div>
+          </div>
+          <div class="phone-nav-dock">
+            <button id="nav-back-btn" type="button" class="btn btn-sm">رجوع ◁</button>
+            <button id="nav-home-btn" type="button" class="btn btn-sm">الرئيسية ○</button>
+            <button id="nav-recents-btn" type="button" class="btn btn-sm">الأخيرة □</button>
+          </div>
+        </div>
+
+        <div class="control-grid">
+          <div class="surface-card">
+            <div class="card-header">
+              <div>
+                <h2 class="card-title">أدوات الشاشة والتفاعل المباشر</h2>
+                <p class="card-desc">انقر أو اسحب بالماوس مباشرة فوق شاشة الهاتف على اليمين لإرسال نقرات وتمرير فوري.</p>
+              </div>
+              <span id="screen-meta-badge" class="status-pill">—</span>
+            </div>
+
+            <div class="toolbar-row">
+              <button id="capture-screen-btn" type="button" class="btn btn-primary">تحديث الشاشة الآن</button>
+              <button id="toggle-live-stream-btn" type="button" class="btn">بدء البث المتجدد التلقائي</button>
+              <button id="inspect-ui-btn" type="button" class="btn">قراءة عناصر وأزرار الشاشة</button>
+              <button id="refresh-info-btn" type="button" class="btn">فحص البطارية والحالة</button>
+            </div>
+
+            <div class="toolbar-row" style="margin-top: 14px;">
+              <input id="remote-text-input" type="text" class="input" style="flex: 1; min-width: 200px;" placeholder="اكتب نصاً لإرساله إلى حقل الإدخال المفتوح في الهاتف..." />
+              <button id="send-text-btn" type="button" class="btn">إرسال النص</button>
+            </div>
+
+            <div class="toolbar-row" style="margin-top: 12px;">
+              <select id="installed-apps-select" class="select" style="flex: 1; min-width: 200px;">
+                <option value="">اضغط «جلب التطبيقات» لعرض تطبيقات هاتفك...</option>
+              </select>
+              <button id="load-apps-btn" type="button" class="btn">جلب التطبيقات</button>
+              <button id="launch-app-btn" type="button" class="btn btn-primary">فتح التطبيق</button>
+            </div>
+          </div>
+
+          <div class="surface-card">
+            <div class="card-header">
+              <div>
+                <h3 class="card-title">عناصر الشاشة المقروءة للذكاء الاصطناعي (UI Tree)</h3>
+                <p class="card-desc">النصوص والأزرار الظاهرة حالياً مع إحداثياتها الدقيقة — اضغط على أي عنصر للنقر عليه في الهاتف.</p>
+              </div>
+            </div>
+            <div id="ui-nodes-container" class="ui-nodes-list">
+              <div style="color: var(--text-muted); font-size: 0.85rem;">اضغط «قراءة عناصر وأزرار الشاشة» لاستخراج العناصر التفاعلية.</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: Direct Phone File Manager & Editor -->
+    <section id="files-tab" class="tab-panel hidden">
+      <div class="files-workspace">
+        <div class="surface-card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">ملفات ومجلدات الهاتف</h2>
+              <p class="card-desc">تصفح مباشر لوحدة التخزين المشتركة في هاتفك.</p>
+            </div>
+            <button id="refresh-files-btn" type="button" class="btn btn-sm">تحديث</button>
+          </div>
+
+          <div class="toolbar-row">
+            <input id="current-dir-input" type="text" class="input mono" value="/" style="flex: 1;" aria-label="المسار الحالي" />
+            <button id="go-dir-btn" type="button" class="btn btn-sm">انتقال</button>
+            <button id="up-dir-btn" type="button" class="btn btn-sm">لأعلى ↑</button>
+          </div>
+
+          <div class="quick-dirs">
+            <button type="button" class="btn btn-sm quick-dir-btn" data-dir="/">الجذر /</button>
+            <button type="button" class="btn btn-sm quick-dir-btn" data-dir="/Download">Download</button>
+            <button type="button" class="btn btn-sm quick-dir-btn" data-dir="/Documents">Documents</button>
+            <button type="button" class="btn btn-sm quick-dir-btn" data-dir="/DCIM">DCIM</button>
+            <button type="button" class="btn btn-sm quick-dir-btn" data-dir="/Pictures">Pictures</button>
+          </div>
+
+          <div class="toolbar-row" style="margin-bottom: 12px;">
+            <button id="new-file-btn" type="button" class="btn btn-sm btn-primary">+ ملف جديد</button>
+            <button id="new-folder-btn" type="button" class="btn btn-sm">+ مجلد</button>
+            <label class="btn btn-sm" style="cursor: pointer;">
+              رفع ملف للهاتف
+              <input id="upload-file-input" type="file" class="hidden" />
+            </label>
+          </div>
+
+          <div id="file-list-container" class="file-list">
+            <div style="padding: 18px; color: var(--text-muted); font-size: 0.85rem;">اربط هاتفك واضغط «تحديث» لعرض الملفات.</div>
+          </div>
+        </div>
+
+        <div class="surface-card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">محرّر ومعاين الملفات المباشر</h2>
+              <p id="editor-file-status" class="card-desc">اختر ملفاً من القائمة لقراءته وتعديله أو أنشئ ملفاً جديداً.</p>
+            </div>
+            <div class="toolbar-row">
+              <button id="download-phone-file-btn" type="button" class="btn btn-sm" disabled>تنزيل للحاسوب</button>
+              <button id="delete-phone-file-btn" type="button" class="btn btn-danger btn-sm" disabled>حذف</button>
+              <button id="save-phone-file-btn" type="button" class="btn btn-primary btn-sm">حفظ على الهاتف</button>
+            </div>
+          </div>
+
+          <div style="margin-bottom: 10px;">
+            <input id="editor-filepath-input" type="text" class="input mono" placeholder="/Documents/note.txt" />
+          </div>
+
+          <img id="file-image-preview" class="hidden" alt="معاينة الصورة" style="max-width: 100%; max-height: 440px; border-radius: 12px; display: block; margin: 12px auto;" />
+          <textarea id="file-editor-textarea" class="textarea editor-textarea" placeholder="محتوى الملف النصي أو البرمجي يظهر هنا للتعديل والحفظ المباشر على الهاتف..."></textarea>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: AI Apps, MCP Server & Antigravity Integration -->
+    <section id="ai-mcp-tab" class="tab-panel hidden">
+      <div class="two-col-grid">
+        <div class="surface-card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">مفاتيح ربط الذكاء الاصطناعي (MCP & API Keys)</h2>
+              <p class="card-desc">أنشئ مفتاح ربط شخصي (`pb_...`) لتمكين تطبيقات الذكاء الاصطناعي أو المساعد الحالي من رؤية هاتفك والتحكم به وقراءة/كتابة ملفاته.</p>
+            </div>
+          </div>
+
+          <div class="toolbar-row" style="margin-bottom: 14px;">
+            <input id="new-key-label-input" type="text" class="input" style="flex: 1;" placeholder="اسم التطبيق (مثلاً: المساعد الذكي / Claude / Antigravity)" />
+            <button id="create-api-key-btn" type="button" class="btn btn-primary">توليد مفتاح جديد</button>
+          </div>
+
+          <div id="newly-created-key-box" class="banner hidden" style="flex-direction: column; align-items: stretch;">
+            <div><strong>انسخ مفتاحك الآن (لا يُعرض كاملاً مرة أخرى):</strong></div>
+            <div id="newly-created-key-val" class="code-block" style="margin: 6px 0;"></div>
+            <button id="copy-new-key-btn" type="button" class="btn btn-sm">نسخ المفتاح</button>
+          </div>
+
+          <div id="api-keys-list" class="list-stack">
+            <div style="color: var(--text-muted); font-size: 0.85rem;">سجّل الدخول لعرض أو إنشاء مفاتيح الربط.</div>
+          </div>
+        </div>
+
+        <div class="surface-card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">إعداد الربط الجاهز (Model Context Protocol — MCP)</h2>
+              <p class="card-desc">يدعم الخادم بروتوكول MCP القياسي عبر HTTP مباشرة بتسع أدوات جاهزة للشاشة واللمس والملفات.</p>
+            </div>
+            <button id="copy-mcp-config-btn" type="button" class="btn btn-sm">نسخ إعداد MCP</button>
+          </div>
+
+          <pre id="mcp-config-snippet" class="code-block"></pre>
+
+          <h3 class="card-title" style="margin-top: 18px; font-size: 0.95rem;">مثال استدعاء REST API مباشر</h3>
+          <pre id="rest-curl-snippet" class="code-block"></pre>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 4: Saved Automations & Real-Time Audit Log -->
+    <section id="automations-tab" class="tab-panel hidden">
+      <div class="two-col-grid">
+        <div class="surface-card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">اختصارات وأتمتة الهاتف المحفوظة</h2>
+              <p class="card-desc">احفظ أوامر متكررة لتنفيذها بضغطة واحدة على هاتفك في أي وقت.</p>
+            </div>
+          </div>
+
+          <form id="automation-form" class="list-stack" style="margin-bottom: 18px;">
+            <input id="auto-title-input" type="text" class="input" maxlength="80" required placeholder="عنوان الاختصار (مثلاً: إنشاء ملاحظة سريعة في المستندات)" />
+            <div class="toolbar-row">
+              <select id="auto-type-select" class="select" style="flex: 1;">
+                <option value="write_note">حفظ/إضافة نص في ملف على الهاتف</option>
+                <option value="open_app">فتح تطبيق معين على الهاتف</option>
+                <option value="global_action">تنفيذ زر نظام (الرئيسية / الإشعارات)</option>
+                <option value="list_dir">فتح مجلد في مدير الملفات</option>
+              </select>
+              <input id="auto-target-input" type="text" class="input mono" style="flex: 1;" maxlength="240" required placeholder="/Documents/quick-note.md" />
+            </div>
+            <textarea id="auto-payload-input" class="textarea" rows="2" maxlength="2000" placeholder="النص المراد كتابته (اختياري لبقية الأوامر)..."></textarea>
+            <button type="submit" class="btn btn-primary">حفظ الاختصار في حسابي</button>
+          </form>
+
+          <div id="automations-list" class="list-stack">
+            <div style="color: var(--text-muted); font-size: 0.85rem;">لا توجد اختصارات محفوظة بعد.</div>
+          </div>
+        </div>
+
+        <div class="surface-card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">سجل الأوامر المباشر (شفافية كاملة)</h2>
+              <p class="card-desc">يُظهر كل إجراء نفذته لوحة الويب أو تطبيقات الذكاء الاصطناعي (MCP / API) على هاتفك لحظياً.</p>
+            </div>
+          </div>
+          <div id="command-logs-list" class="list-stack">
+            <div style="color: var(--text-muted); font-size: 0.85rem;">لم تُنفذ أي أوامر بعد.</div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+  <script type="module" src="/app.bundle.js"></script>
+</body>
+</html>

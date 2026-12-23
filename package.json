@@ -1,0 +1,23 @@
+{
+  "name": "phone-bridge-cloud",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Automated Android Phone Cloud Bridge, Live Control Studio, File Explorer, and MCP Server",
+  "main": "server.js",
+  "scripts": {
+    "build:client": "esbuild src/client.js --bundle --format=esm --target=es2020 --outfile=public/app.bundle.js",
+    "build": "npm run build:client",
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "firebase": "^11.2.0",
+    "firebase-admin": "^13.0.2",
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "@firebase/eslint-plugin-security-rules": "0.0.2",
+    "esbuild": "^0.24.2",
+    "eslint": "^9.0.0"
+  }
+}

@@ -1,0 +1,13 @@
+.git/
+.env*
+.next/cache/
+node_modules/.cache/
+.cache/
+.turbo/
+coverage/
+*.map
+*.d.ts
+*.tsbuildinfo
+android-app/
+bridge-cli.mjs
+.bridge-session.json

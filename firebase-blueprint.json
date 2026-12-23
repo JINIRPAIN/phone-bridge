@@ -1,0 +1,284 @@
+{
+  "entities": {
+    "Device": {
+      "title": "Paired Android Device",
+      "description": "Metadata and live connection status for a user's paired Android phone",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the device owner",
+          "maxLength": 128
+        },
+        "deviceName": {
+          "type": "string",
+          "description": "Display name of the paired Android device",
+          "maxLength": 120
+        },
+        "manufacturer": {
+          "type": "string",
+          "description": "Hardware manufacturer",
+          "maxLength": 80
+        },
+        "model": {
+          "type": "string",
+          "description": "Device model identifier",
+          "maxLength": 80
+        },
+        "androidVersion": {
+          "type": "string",
+          "description": "Android release version string",
+          "maxLength": 32
+        },
+        "sdkInt": {
+          "type": "number",
+          "description": "Android API SDK integer"
+        },
+        "isOnline": {
+          "type": "boolean",
+          "description": "Whether the device WebSocket tunnel is currently active"
+        },
+        "batteryLevel": {
+          "type": "number",
+          "description": "Last reported battery percentage"
+        },
+        "screenWidth": {
+          "type": "number",
+          "description": "Screen width in pixels"
+        },
+        "screenHeight": {
+          "type": "number",
+          "description": "Screen height in pixels"
+        },
+        "activePackage": {
+          "type": "string",
+          "description": "Foreground Android package name",
+          "maxLength": 160
+        },
+        "accessibilityEnabled": {
+          "type": "boolean",
+          "description": "Whether the Accessibility Service is enabled"
+        },
+        "storageEnabled": {
+          "type": "boolean",
+          "description": "Whether All Files Access is granted"
+        },
+        "createdAt": {
+          "type": "number",
+          "description": "Epoch timestamp in ms when paired"
+        },
+        "lastSeenAt": {
+          "type": "number",
+          "description": "Epoch timestamp in ms of last heartbeat"
+        }
+      },
+      "required": ["ownerId", "deviceName", "isOnline", "createdAt", "lastSeenAt"]
+    },
+    "DeviceSecret": {
+      "title": "Device Authentication Secret Hash",
+      "description": "Server-only SHA-256 hash authenticating a paired Android phone WebSocket",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the device owner",
+          "maxLength": 128
+        },
+        "secretHash": {
+          "type": "string",
+          "description": "SHA-256 hex digest of the device secret",
+          "maxLength": 64
+        },
+        "createdAt": {
+          "type": "number",
+          "description": "Creation timestamp in ms"
+        }
+      },
+      "required": ["ownerId", "secretHash", "createdAt"]
+    },
+    "PairingCode": {
+      "title": "One-Time 6-Digit Pairing Code",
+      "description": "Short-lived server-managed pairing code linking an Android APK to an owner account",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID that generated the code",
+          "maxLength": 128
+        },
+        "expiresAt": {
+          "type": "number",
+          "description": "Expiration epoch timestamp in ms"
+        },
+        "createdAt": {
+          "type": "number",
+          "description": "Creation epoch timestamp in ms"
+        }
+      },
+      "required": ["ownerId", "expiresAt", "createdAt"]
+    },
+    "ApiKey": {
+      "title": "Personal Bridge API & MCP Key Metadata",
+      "description": "Metadata for user-issued keys allowing AI apps and MCP clients to connect to the phone bridge",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the key owner",
+          "maxLength": 128
+        },
+        "label": {
+          "type": "string",
+          "description": "Human-readable label for the AI app or agent",
+          "maxLength": 80
+        },
+        "keyPrefix": {
+          "type": "string",
+          "description": "Non-secret prefix of the key for identification",
+          "maxLength": 20
+        },
+        "createdAt": {
+          "type": "number",
+          "description": "Creation timestamp in ms"
+        },
+        "lastUsedAt": {
+          "type": "number",
+          "description": "Last usage timestamp in ms"
+        }
+      },
+      "required": ["ownerId", "label", "keyPrefix", "createdAt"]
+    },
+    "ApiKeyHash": {
+      "title": "API Key Hash Lookup",
+      "description": "Server-only SHA-256 lookup record resolving bearer tokens to owner accounts",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the key owner",
+          "maxLength": 128
+        },
+        "keyId": {
+          "type": "string",
+          "description": "Document ID in /apiKeys",
+          "maxLength": 64
+        },
+        "createdAt": {
+          "type": "number",
+          "description": "Creation timestamp in ms"
+        }
+      },
+      "required": ["ownerId", "keyId", "createdAt"]
+    },
+    "Automation": {
+      "title": "Saved Phone Automation Shortcut",
+      "description": "User-saved quick command macro for repeated phone actions or file creation",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the automation owner",
+          "maxLength": 128
+        },
+        "title": {
+          "type": "string",
+          "description": "Display title of the saved shortcut",
+          "maxLength": 80
+        },
+        "actionType": {
+          "type": "string",
+          "description": "Command type: open_app, write_note, global_action, or list_dir",
+          "maxLength": 32,
+          "pattern": "^(open_app|write_note|global_action|list_dir)$"
+        },
+        "targetValue": {
+          "type": "string",
+          "description": "Package name, file path, or global button key",
+          "maxLength": 240
+        },
+        "payloadText": {
+          "type": "string",
+          "description": "Optional note content or argument text",
+          "maxLength": 2000
+        },
+        "createdAt": {
+          "type": "number",
+          "description": "Creation epoch timestamp in ms"
+        }
+      },
+      "required": ["ownerId", "title", "actionType", "targetValue", "payloadText", "createdAt"]
+    },
+    "CommandLog": {
+      "title": "Device Command Audit Entry",
+      "description": "Audit log of commands sent to the phone from Web UI, MCP, or REST API",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the device owner",
+          "maxLength": 128
+        },
+        "deviceId": {
+          "type": "string",
+          "description": "Target paired device ID",
+          "maxLength": 64
+        },
+        "action": {
+          "type": "string",
+          "description": "Executed action name",
+          "maxLength": 64
+        },
+        "source": {
+          "type": "string",
+          "description": "Caller channel: web, mcp, or api",
+          "maxLength": 16
+        },
+        "status": {
+          "type": "string",
+          "description": "Execution outcome: ok or error",
+          "maxLength": 16
+        },
+        "summary": {
+          "type": "string",
+          "description": "Concise human-readable summary",
+          "maxLength": 240
+        },
+        "createdAt": {
+          "type": "number",
+          "description": "Execution epoch timestamp in ms"
+        }
+      },
+      "required": ["ownerId", "deviceId", "action", "source", "status", "summary", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/devices/{deviceId}": {
+      "schema": "Device",
+      "description": "Paired Android phones owned by authenticated users"
+    },
+    "/deviceSecrets/{deviceId}": {
+      "schema": "DeviceSecret",
+      "description": "Server-only WebSocket authentication secret hashes"
+    },
+    "/pairingCodes/{code}": {
+      "schema": "PairingCode",
+      "description": "Server-only temporary 6-digit pairing codes"
+    },
+    "/apiKeys/{keyId}": {
+      "schema": "ApiKey",
+      "description": "User-owned Personal Bridge API/MCP keys metadata"
+    },
+    "/apiKeyHashes/{keyHash}": {
+      "schema": "ApiKeyHash",
+      "description": "Server-only SHA-256 hashes for bearer token lookup"
+    },
+    "/automations/{automationId}": {
+      "schema": "Automation",
+      "description": "User-created quick automation macros for phone screen and files"
+    },
+    "/commandLogs/{logId}": {
+      "schema": "CommandLog",
+      "description": "Real-time audit history of commands executed on paired phones"
+    }
+  }
+}
