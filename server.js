@@ -24,6 +24,25 @@ const adminDb = getFirestore(adminApp, firebaseConfig.firestoreDatabaseId);
 
 const app = express();
 app.disable('x-powered-by');
+app.set('trust proxy', 1); // Cloud Run terminates TLS in front of us
+
+// Security headers. Deliberately no Cross-Origin-Opener-Policy: Firebase
+// Google sign-in uses a popup that must keep talking to this window.
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Content-Security-Policy', "frame-ancestors 'none'");
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  if (req.secure || req.headers['x-forwarded-proto'] === 'https') {
+    res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  }
+  // API/MCP responses carry device data and screenshots: never cache them.
+  if (req.path.startsWith('/api/') || req.path === '/mcp') {
+    res.setHeader('Cache-Control', 'no-store');
+  }
+  next();
+});
 app.use(express.json({ limit: '16mb' }));
 
 // Active WebSocket connections indexed by deviceId
@@ -74,15 +93,12 @@ async function resolveCallerFromToken(rawToken) {
 }
 
 function extractToken(req) {
+  // Authorization: Bearer only. Keys in the URL query string (?apiKey=...)
+  // leak into browser history, proxy logs and Referer headers, so they are
+  // deliberately not accepted anywhere.
   const authHeader = req.headers.authorization || '';
   if (authHeader.toLowerCase().startsWith('bearer ')) {
     return authHeader.slice(7).trim();
-  }
-  if (req.headers['x-api-key']) {
-    return String(req.headers['x-api-key']).trim();
-  }
-  if (req.query?.apiKey && String(req.query.apiKey).startsWith('pb_')) {
-    return String(req.query.apiKey).trim();
   }
   return '';
 }
@@ -292,16 +308,10 @@ async function sendDeviceCommand(ownerId, requestedDeviceId, action, params = {}
 }
 
 // Health & Download routes
+// Unauthenticated, so keep it minimal: no tunnel counts or device hints
+// that would let a stranger with only the URL watch activity.
 app.get('/api/health', (_req, res) => {
-  const apkPath = path.join(__dirname, 'public', 'downloads', 'phone-bridge.apk');
-  const apkExists = fs.existsSync(apkPath);
-  const apkSize = apkExists ? fs.statSync(apkPath).size : 0;
-  res.json({
-    ok: true,
-    apkAvailable: apkExists,
-    apkSizeBytes: apkSize,
-    activeTunnels: connectedDevices.size,
-  });
+  res.json({ ok: true });
 });
 
 app.get('/downloads/phone-bridge.apk', (_req, res) => {
@@ -318,32 +328,50 @@ app.get('/downloads/phone-bridge.apk', (_req, res) => {
 // Pairing Flow
 app.post('/api/pair/create', requireFirebaseUser, async (req, res) => {
   try {
-    let code = '';
-    for (let i = 0; i < 5; i++) {
-      const candidate = String(crypto.randomInt(100000, 1000000));
-      const existing = await adminDb.collection('pairingCodes').doc(candidate).get();
-      if (!existing.exists) {
-        code = candidate;
-        break;
-      }
-    }
-    if (!code) {
-      code = String(crypto.randomInt(100000, 1000000));
-    }
     const now = Date.now();
     const expiresAt = now + 10 * 60 * 1000; // 10 minutes
-    await adminDb.collection('pairingCodes').doc(code).set({
-      ownerId: req.caller.uid,
-      createdAt: now,
-      expiresAt,
-    });
-    return res.json({ ok: true, code, expiresAt });
+    // create() (not set()) so a random collision can never overwrite
+    // another user's still-valid pairing code.
+    for (let i = 0; i < 10; i++) {
+      const code = String(crypto.randomInt(100000, 1000000));
+      try {
+        await adminDb.collection('pairingCodes').doc(code).create({
+          ownerId: req.caller.uid,
+          createdAt: now,
+          expiresAt,
+        });
+        return res.json({ ok: true, code, expiresAt });
+      } catch (err) {
+        if (err?.code !== 6 /* ALREADY_EXISTS */) throw err;
+      }
+    }
+    throw new Error('تعذر توليد رمز فريد، حاول مجدداً');
   } catch (err) {
     return res.status(500).json({ ok: false, error: 'تعذر إنشاء رمز الربط: ' + err.message });
   }
 });
 
+// Pairing codes are only 6 digits, so throttle claim attempts per IP:
+// a legitimate phone claims once, a guesser gets cut off quickly.
+const pairClaimAttempts = new Map(); // ip -> { count, windowStart }
+function pairClaimRateLimited(req) {
+  const ip = req.ip || req.socket?.remoteAddress || 'unknown';
+  const now = Date.now();
+  const windowMs = 10 * 60 * 1000;
+  let entry = pairClaimAttempts.get(ip);
+  if (!entry || now - entry.windowStart > windowMs) {
+    entry = { count: 0, windowStart: now };
+    pairClaimAttempts.set(ip, entry);
+  }
+  entry.count += 1;
+  if (pairClaimAttempts.size > 5000) pairClaimAttempts.clear();
+  return entry.count > 20;
+}
+
 app.post('/api/pair/claim', async (req, res) => {
+  if (pairClaimRateLimited(req)) {
+    return res.status(429).json({ ok: false, error: 'محاولات كثيرة — انتظر قليلاً ثم حاول مجدداً' });
+  }
   try {
     const code = String(req.body?.code || '').trim();
     if (!/^\d{6}$/.test(code)) {
@@ -850,8 +878,11 @@ app.post('/mcp', requireAuth, async (req, res) => {
 
 // Static Frontend
 app.use(express.static(path.join(__dirname, 'public')));
-app.get('*', (_req, res) => {
-  res.sendFile(path.join(__dirname, 'public', 'index.html'));
+app.get('*', (req, res) => {
+  if (req.path.startsWith('/api/') || req.path === '/mcp') {
+    return res.status(404).json({ ok: false, error: 'غير موجود' });
+  }
+  return res.sendFile(path.join(__dirname, 'public', 'index.html'));
 });
 
 const server = http.createServer(app);

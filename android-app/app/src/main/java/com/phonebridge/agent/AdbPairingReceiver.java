@@ -23,7 +23,8 @@ public class AdbPairingReceiver extends BroadcastReceiver {
         CharSequence code = results != null
                 ? results.getCharSequence(AdbManager.REMOTE_INPUT_KEY) : null;
         AdbManager manager = AdbManager.get(context);
-        if (code == null || code.toString().replaceAll("\\D", "").length() != 6) {
+        if (code == null
+                || AdbPairingCodeParser.digitsOnly(code.toString()).length() != 6) {
             manager.postPairingNotification("رمز اقتران غير صالح",
                     "اكتب الرمز المكون من 6 أرقام كما يظهر في شاشة إقران الجهاز.",
                     true, false);

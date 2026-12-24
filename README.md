@@ -6,6 +6,8 @@ It also embeds a **full ADB Wireless engine inside the APK** (no Shizuku, no Ter
 
 Since v1.2.0 both the Android app and the web dashboard share a **blurry-glass (glassmorphism) interface**: deep-navy aurora gradient background with soft teal/violet glows, frosted translucent cards (`backdrop-filter` on web; translucent gradients + RenderEffect blur on Android 12+), teal→cyan gradient primary buttons, and glass inputs/badges — styling only, no functional changes.
 
+The web dashboard layout was later simplified (information architecture only, all features preserved): a single top bar (brand, device picker, connection pill, sign-in/out), six short tabs — Overview (device/battery/active-app status, quick actions, and the pairing code + APK download, with first-time setup steps collapsed), Screen, Files, ADB terminal, Automations, and Keys & Log (API keys/MCP config plus the command log) — with long help text collapsed behind toggles, one primary action per section, 44px touch targets, and a horizontally scrolling tab bar that fits phone widths without page overflow.
+
 ## Project Structure
 
 ```text
@@ -27,11 +29,13 @@ Since v1.2.0 both the Android app and the web dashboard share a **blurry-glass (
 │           ├── BootReceiver.java                       # Auto-start on device boot
 │           ├── AdbManager.java                         # NSD discovery, pairing orchestration, shell/status API
 │           ├── AdbPairingReceiver.java                 # Notification RemoteInput pairing-code receiver
+│           ├── AdbPairingCodeParser.java               # Auto-fill: pairing code/IP:port extraction from Settings screen
 │           ├── AdbPairingClient.java                   # TLS+SPAKE2 pairing, PeerInfo exchange
 │           ├── AdbClient.java                          # CNXN/STLS/TLS connect + shell,v2,raw execution
 │           ├── AdbIdentity.java                        # RSA keypair + self-signed cert, TLS exporter
 │           ├── AdbCrypto.java                          # HKDF/AES-GCM, Android pubkey, cert DER builder
 │           ├── Spake25519.java                         # BoringSSL-compatible SPAKE2 over Edwards25519
+│           ├── McpConfigHelper.java                    # Step 4 card: bridge links + mcp_config.json generator
 │           └── AdbPacket.java                          # ADB 24-byte packet codec
 │   └── tests/AdbOfflineTest.java                       # Offline JVM tests for the ADB crypto/protocol
 ├── src/
@@ -131,16 +135,31 @@ debugging and then runs shell commands as the `shell` user (UID 2000) —
 `pm`, `dumpsys`, `screencap`, `input`, reading/writing
 `/sdcard/Android/data`, etc. No Shizuku, Termux, or computer is involved.
 
-### Pairing flow (notification inline reply)
+### Pairing flow (auto-fill + notification inline reply)
 
-1. In the app, tap **بدء اقتران ADB عبر الإشعار** (Step 3 card). The app posts
-   a high-priority notification with an inline reply field, starts NSD
-   discovery for `_adb-tls-pairing._tcp`, and opens developer settings.
+1. **التعبئة التلقائية للرمز** (auto-fill, on by default, Step 3 card):
+   toggle ON = watcher active — يعمل تلقائياً عند فتح شاشة رمز الإقران.
+   No arming tap is required: whenever the pairing screen is detected in
+   Settings (and the accessibility service is enabled), the app reads the
+   code and pairs automatically, including re-pairing while already paired.
+   Tapping **بدء اقتران ADB عبر الإشعار** is now just a shortcut/fallback:
+   it posts a high-priority notification with an inline reply field, starts
+   NSD discovery for `_adb-tls-pairing._tcp`, and opens developer settings.
 2. Enable **Wireless debugging**, tap **Pair device with pairing code**. A
    6-digit code and an `IP:port` are shown. **Do not leave this screen** —
    leaving cancels the code.
-3. Pull down the notification shade, type the 6-digit code into the
-   PhoneBridge notification reply, and send. The app discovers the pairing
+3. The watcher scans all Settings windows (the pairing UI is a dialog
+   window on HyperOS and other ROMs, including nodes not marked visible),
+   extracts the code (and `IP:port` hint), and pairs within seconds — no
+   typing. The code is never logged, stored, or sent to the cloud server;
+   it goes only to the phone's own `adbd` pairing connection. If pairing
+   fails, the watcher stays active for a fresh code (only the exact failed
+   code is deduped for ~60 s). Otherwise, pull down the notification shade,
+   type the 6-digit code into the PhoneBridge notification reply, and send.
+   The Step 3 card shows live auto-fill diagnostics — بانتظار فتح شاشة رمز
+   الإقران / تم رصد شاشة الإقران… / تم التقاط الرمز، جارٍ الاقتران… /
+   success / فشل: \<reason\> / خدمة تسهيل الاستخدام غير مفعّلة — persisted
+   as state + timestamp only, never the code. The app discovers the pairing
    port automatically (mDNS), connects over TLS 1.3 with its own RSA
    certificate, runs the SPAKE2 exchange bound to the TLS exporter, and
    exchanges encrypted `PeerInfo` so `adbd` stores the app's public key.
@@ -172,6 +191,36 @@ Notes:
   Output is capped at 256 KB per stream (`truncated` flag), default timeout
   30 s (max 120 s).
 
+### In-app links & permanent MCP connection (Step 4 card)
+
+The app's «الخطوة 4 — روابط الجسر والربط الدائم MCP» card has direct
+tappable links to the cloud dashboard and the `/mcp` endpoint (derived from
+the saved/default server URL), copy buttons for both, and a helper for the
+"agent says it isn't connected to my phone in this conversation" problem:
+that happens when `phone-bridge` was only added to one session/workspace.
+The permanent fix is to register it **once** in the agent's **global** MCP
+config — `~/.gemini/config/mcp_config.json` (Antigravity: ⋮ → MCP Servers →
+View raw config; Remote/workspace sessions may use
+`.agents/mcp_config.json`) — then restart/refresh MCP so it appears in
+every new conversation:
+
+```json
+{
+  "mcpServers": {
+    "phone-bridge": {
+      "serverUrl": "https://YOUR_SERVER_URL/mcp",
+      "headers": { "Authorization": "Bearer pb_YOUR_KEY" }
+    }
+  }
+}
+```
+
+The card generates this JSON ready to copy/share: generate a `pb_` key in
+the dashboard's API keys section, optionally paste it into the card's
+password field (memory-only, never persisted, cleared when the app leaves
+the foreground), and copy the config. Never paste the key into a chat or
+commit it to GitHub.
+
 ### Security implications
 
 > **A `pb_` API key (or a signed-in dashboard session) now means full ADB
@@ -180,4 +229,25 @@ Notes:
 > packages via `pm`, change settings, inject input, and capture the screen.
 > Treat API keys like passwords, revoke unused keys, and only pair on
 > phones you own. Shell commands are logged by length only, not content.
+
+Web/API hardening notes:
+
+- API keys and Firebase ID tokens are accepted **only** via the
+  `Authorization: Bearer …` header. Keys in the URL query string
+  (`?apiKey=…`) are rejected, since URLs leak into history and logs.
+- Responses carry `X-Content-Type-Options: nosniff`,
+  `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY` /
+  `frame-ancestors 'none'`, HSTS on HTTPS, and `Cache-Control: no-store`
+  on `/api/*` and `/mcp`.
+- `/api/health` is unauthenticated and returns only `{ ok: true }` — no
+  tunnel counts or device hints for strangers who have just the URL.
+- Pairing codes are single-use, expire after 10 minutes, are created
+  without overwriting an existing code, and claim attempts are
+  rate-limited per IP (20 per 10 minutes).
+- Knowing the dashboard URL alone grants nothing: devices, keys, logs and
+  commands are all scoped to the signed-in owner's UID (server checks +
+  owner-only Firestore rules), so another Google account sees only its
+  own (empty) workspace. The public exceptions are the dashboard page
+  itself, `/api/health`, the MCP tool list description on `GET /mcp`, and
+  the APK download.
 

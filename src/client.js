@@ -70,6 +70,8 @@ let pairedDevices = [];
 let activeDeviceId = '';
 let lastScreenMeta = { deviceWidth: 1080, deviceHeight: 2400 };
 let liveStreamTimer = null;
+let lastCaptureAt = 0;
+let captureInFlight = false;
 let currentDirPath = '/';
 let currentLoadedFileBase64 = null;
 let latestGeneratedApiKey = '';
@@ -160,7 +162,21 @@ async function runPhoneCommand(action, params = {}) {
   return data.result;
 }
 
-// Tabs switching
+// Keep the sticky tabs parked exactly under the (variable-height) topbar.
+const topbarEl = document.querySelector('.topbar');
+if (topbarEl && 'ResizeObserver' in window) {
+  const syncTopbarHeight = () =>
+    document.documentElement.style.setProperty('--topbar-h', `${topbarEl.offsetHeight}px`);
+  new ResizeObserver(syncTopbarHeight).observe(topbarEl);
+  syncTopbarHeight();
+}
+
+// Tabs switching (overview quick actions reuse the tab buttons)
+document.querySelectorAll('.quick-action[data-goto]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    document.querySelector(`.tab-btn[data-tab="${btn.dataset.goto}"]`)?.click();
+  });
+});
 document.querySelectorAll('.tab-btn').forEach((btn) => {
   btn.addEventListener('click', () => {
     document.querySelectorAll('.tab-btn').forEach((b) => b.classList.remove('active'));
@@ -168,6 +184,15 @@ document.querySelectorAll('.tab-btn').forEach((btn) => {
     btn.classList.add('active');
     const target = $(btn.dataset.tab);
     target?.classList.remove('hidden');
+    btn.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    // Opening the screen tab with a connected phone fetches a fresh shot
+    // right away (throttled, and never pops a sign-in by itself).
+    if (btn.dataset.tab === 'screen-tab' && currentUser && !liveStreamTimer) {
+      const active = pairedDevices.find((d) => d.id === activeDeviceId);
+      if (active?.isOnline && Date.now() - lastCaptureAt > 15000) {
+        capturePhoneScreen(true);
+      }
+    }
   });
 });
 
@@ -275,6 +300,28 @@ onAuthStateChanged(auth, (user) => {
   );
 });
 
+function renderOverviewStatus(active) {
+  const name = $('overview-device-name');
+  const conn = $('overview-connection');
+  const bat = $('overview-battery');
+  const app = $('overview-active-app');
+  const pairing = $('overview-pairing-state');
+  if (name) name.textContent = active ? active.deviceName || active.model || 'هاتف أندرويد' : '—';
+  if (conn) conn.textContent = active ? (active.isOnline ? 'متصل مباشر' : 'غير متصل حالياً') : 'غير متصل';
+  if (bat) {
+    bat.textContent =
+      active && typeof active.batteryLevel === 'number' && active.batteryLevel >= 0
+        ? `${active.batteryLevel}%`
+        : '—';
+  }
+  if (app && active?.activePackage) app.textContent = active.activePackage;
+  if (pairing) {
+    pairing.textContent = active
+      ? 'الهاتف مربوط — ولّد رمزاً جديداً لربط جهاز آخر (صالح 10 دقائق).'
+      : 'ولّد رمزاً من 6 أرقام وأدخله في تطبيق الهاتف (صالح 10 دقائق).';
+  }
+}
+
 function renderDevicesDropdown() {
   const sel = $('device-select');
   const pill = $('active-device-pill');
@@ -290,8 +337,9 @@ function renderDevicesDropdown() {
     sel.appendChild(opt);
     pill?.classList.remove('online');
     pill?.classList.add('offline');
-    if (statusText) statusText.textContent = 'لا يوجد هاتف متصل';
+    if (statusText) statusText.textContent = 'لا يوجد هاتف';
     unpairBtn?.classList.add('hidden');
+    renderOverviewStatus(null);
     return;
   }
 
@@ -307,16 +355,17 @@ function renderDevicesDropdown() {
 
   const active = pairedDevices.find((d) => d.id === activeDeviceId) || pairedDevices[0];
   unpairBtn?.classList.remove('hidden');
+  renderOverviewStatus(active);
 
   if (active?.isOnline) {
     pill?.classList.add('online');
     pill?.classList.remove('offline');
-    const bat = active.batteryLevel >= 0 ? ` • بطارية ${active.batteryLevel}%` : '';
-    if (statusText) statusText.textContent = `متصل مباشر${bat}`;
+    const bat = active.batteryLevel >= 0 ? ` • ${active.batteryLevel}%` : '';
+    if (statusText) statusText.textContent = `متصل${bat}`;
   } else {
     pill?.classList.remove('online');
     pill?.classList.add('offline');
-    if (statusText) statusText.textContent = 'الهاتف غير متصل حالياً';
+    if (statusText) statusText.textContent = 'غير متصل';
   }
 }
 
@@ -327,6 +376,9 @@ $('device-select')?.addEventListener('change', (e) => {
 
 $('unpair-device-btn')?.addEventListener('click', async () => {
   if (!activeDeviceId) return;
+  const active = pairedDevices.find((d) => d.id === activeDeviceId);
+  const name = active?.deviceName || active?.model || 'هذا الهاتف';
+  if (!window.confirm(`إلغاء ربط «${name}»؟ ستحتاج رمز ربط جديداً لإعادة وصله.`)) return;
   try {
     await authedFetch(`/api/devices/${encodeURIComponent(activeDeviceId)}`, { method: 'DELETE' });
     showToast('تم إلغاء ربط الجهاز');
@@ -364,8 +416,11 @@ $('copy-pair-code-btn')?.addEventListener('click', () => {
 // TAB 1: Screen Capture, Interactive Touch/Swipe & UI Inspector
 // ============================================================================
 async function capturePhoneScreen(silent = false) {
+  if (captureInFlight) return;
+  captureInFlight = true;
   try {
     const shot = await runPhoneCommand('take_screenshot', { maxWidth: 720, quality: 74 });
+    lastCaptureAt = Date.now();
     const img = $('phone-screen-img');
     const placeholder = $('phone-screen-placeholder');
     if (shot?.imageBase64 && img) {
@@ -376,6 +431,8 @@ async function capturePhoneScreen(silent = false) {
         deviceWidth: shot.deviceWidth || 1080,
         deviceHeight: shot.deviceHeight || 2400,
       };
+      const overviewApp = $('overview-active-app');
+      if (overviewApp && shot.activePackage) overviewApp.textContent = shot.activePackage;
       const metaBadge = $('screen-meta-badge');
       if (metaBadge) {
         metaBadge.textContent = `${lastScreenMeta.deviceWidth}×${lastScreenMeta.deviceHeight}${shot.activePackage ? ' • ' + shot.activePackage : ''}`;
@@ -384,6 +441,8 @@ async function capturePhoneScreen(silent = false) {
   } catch (err) {
     if (!silent) showToast(err.message);
     else stopLiveStream();
+  } finally {
+    captureInFlight = false;
   }
 }
 
@@ -393,10 +452,14 @@ function stopLiveStream() {
     liveStreamTimer = null;
   }
   const btn = $('toggle-live-stream-btn');
-  if (btn) btn.textContent = 'بدء البث المتجدد التلقائي';
+  if (btn) btn.textContent = 'البث التلقائي';
 }
 
 $('capture-screen-btn')?.addEventListener('click', () => capturePhoneScreen(false));
+$('placeholder-capture-btn')?.addEventListener('click', (e) => {
+  e.stopPropagation(); // don't also send a tap to the phone viewport
+  capturePhoneScreen(false);
+});
 
 $('toggle-live-stream-btn')?.addEventListener('click', async () => {
   if (liveStreamTimer) {
@@ -405,7 +468,7 @@ $('toggle-live-stream-btn')?.addEventListener('click', async () => {
   }
   const user = await ensureSignedIn();
   if (!user) return;
-  $('toggle-live-stream-btn').textContent = 'إيقاف البث التلقائي ■';
+  $('toggle-live-stream-btn').textContent = 'إيقاف البث ■';
   await capturePhoneScreen(false);
   liveStreamTimer = setInterval(() => capturePhoneScreen(true), 1700);
 });
@@ -413,6 +476,14 @@ $('toggle-live-stream-btn')?.addEventListener('click', async () => {
 $('refresh-info-btn')?.addEventListener('click', async () => {
   try {
     const info = await runPhoneCommand('get_device_info', {});
+    const overviewName = $('overview-device-name');
+    if (overviewName && info.deviceName) overviewName.textContent = info.deviceName;
+    const overviewBat = $('overview-battery');
+    if (overviewBat && typeof info.batteryLevel === 'number') {
+      overviewBat.textContent = `${info.batteryLevel}%`;
+    }
+    const overviewApp = $('overview-active-app');
+    if (overviewApp && info.activePackage) overviewApp.textContent = info.activePackage;
     showToast(
       `${info.deviceName} • أندرويد ${info.androidVersion} • بطارية ${info.batteryLevel}%`
     );
@@ -555,7 +626,7 @@ $('inspect-ui-btn')?.addEventListener('click', async () => {
     container.innerHTML = '';
     const nodes = tree.nodes || [];
     if (!nodes.length) {
-      container.innerHTML = '<div style="color: var(--text-muted);">لا توجد عناصر مقروءة في النافذة الحالية.</div>';
+      container.innerHTML = '<div class="empty-state">لا توجد عناصر مقروءة في النافذة الحالية.</div>';
       return;
     }
     nodes.forEach((n) => {
@@ -618,7 +689,7 @@ async function loadPhoneDirectory(dirPath) {
     container.innerHTML = '';
     const items = res.items || [];
     if (!items.length) {
-      container.innerHTML = '<div style="padding: 18px; color: var(--text-muted);">المجلد فارغ.</div>';
+      container.innerHTML = '<div class="empty-state">المجلد فارغ.</div>';
       return;
     }
 
@@ -1010,7 +1081,7 @@ function renderApiKeys(keys) {
   if (!box) return;
   box.innerHTML = '';
   if (!keys.length) {
-    box.innerHTML = '<div style="color: var(--text-muted); font-size: 0.85rem;">لا توجد مفاتيح نشطة حالياً — أنشئ مفتاحاً لربط تطبيقات الذكاء الاصطناعي.</div>';
+    box.innerHTML = '<div class="empty-state">لا توجد مفاتيح نشطة حالياً — أنشئ مفتاحاً لربط تطبيقات الذكاء الاصطناعي.</div>';
     return;
   }
   keys.forEach((k) => {
@@ -1082,7 +1153,7 @@ function renderAutomations(items) {
   if (!box) return;
   box.innerHTML = '';
   if (!items.length) {
-    box.innerHTML = '<div style="color: var(--text-muted); font-size: 0.85rem;">لا توجد اختصارات محفوظة بعد.</div>';
+    box.innerHTML = '<div class="empty-state">لا توجد اختصارات محفوظة بعد.</div>';
     return;
   }
 
@@ -1104,7 +1175,7 @@ function renderAutomations(items) {
     actions.className = 'toolbar-row';
 
     const runBtn = document.createElement('button');
-    runBtn.className = 'btn btn-primary btn-sm';
+    runBtn.className = 'btn btn-sm';
     runBtn.textContent = 'تشغيل';
     runBtn.addEventListener('click', async () => {
       try {
@@ -1153,7 +1224,7 @@ function renderCommandLogs(logs) {
   if (!box) return;
   box.innerHTML = '';
   if (!logs.length) {
-    box.innerHTML = '<div style="color: var(--text-muted); font-size: 0.85rem;">لم تُسجّل أي أوامر بعد.</div>';
+    box.innerHTML = '<div class="empty-state">لم تُسجّل أي أوامر بعد.</div>';
     return;
   }
 

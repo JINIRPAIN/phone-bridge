@@ -20646,6 +20646,8 @@ var pairedDevices = [];
 var activeDeviceId = "";
 var lastScreenMeta = { deviceWidth: 1080, deviceHeight: 2400 };
 var liveStreamTimer = null;
+var lastCaptureAt = 0;
+var captureInFlight = false;
 var currentDirPath = "/";
 var currentLoadedFileBase64 = null;
 var latestGeneratedApiKey = "";
@@ -20722,6 +20724,17 @@ async function runPhoneCommand(action, params = {}) {
   });
   return data.result;
 }
+var topbarEl = document.querySelector(".topbar");
+if (topbarEl && "ResizeObserver" in window) {
+  const syncTopbarHeight = () => document.documentElement.style.setProperty("--topbar-h", `${topbarEl.offsetHeight}px`);
+  new ResizeObserver(syncTopbarHeight).observe(topbarEl);
+  syncTopbarHeight();
+}
+document.querySelectorAll(".quick-action[data-goto]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    document.querySelector(`.tab-btn[data-tab="${btn.dataset.goto}"]`)?.click();
+  });
+});
 document.querySelectorAll(".tab-btn").forEach((btn) => {
   btn.addEventListener("click", () => {
     document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
@@ -20729,6 +20742,13 @@ document.querySelectorAll(".tab-btn").forEach((btn) => {
     btn.classList.add("active");
     const target = $2(btn.dataset.tab);
     target?.classList.remove("hidden");
+    btn.scrollIntoView({ block: "nearest", inline: "nearest" });
+    if (btn.dataset.tab === "screen-tab" && currentUser && !liveStreamTimer) {
+      const active = pairedDevices.find((d) => d.id === activeDeviceId);
+      if (active?.isOnline && Date.now() - lastCaptureAt > 15e3) {
+        capturePhoneScreen(true);
+      }
+    }
   });
 });
 $2("signin-btn")?.addEventListener("click", () => ensureSignedIn());
@@ -20822,6 +20842,22 @@ onAuthStateChanged(auth, (user) => {
     )
   );
 });
+function renderOverviewStatus(active) {
+  const name4 = $2("overview-device-name");
+  const conn = $2("overview-connection");
+  const bat = $2("overview-battery");
+  const app2 = $2("overview-active-app");
+  const pairing = $2("overview-pairing-state");
+  if (name4) name4.textContent = active ? active.deviceName || active.model || "\u0647\u0627\u062A\u0641 \u0623\u0646\u062F\u0631\u0648\u064A\u062F" : "\u2014";
+  if (conn) conn.textContent = active ? active.isOnline ? "\u0645\u062A\u0635\u0644 \u0645\u0628\u0627\u0634\u0631" : "\u063A\u064A\u0631 \u0645\u062A\u0635\u0644 \u062D\u0627\u0644\u064A\u0627\u064B" : "\u063A\u064A\u0631 \u0645\u062A\u0635\u0644";
+  if (bat) {
+    bat.textContent = active && typeof active.batteryLevel === "number" && active.batteryLevel >= 0 ? `${active.batteryLevel}%` : "\u2014";
+  }
+  if (app2 && active?.activePackage) app2.textContent = active.activePackage;
+  if (pairing) {
+    pairing.textContent = active ? "\u0627\u0644\u0647\u0627\u062A\u0641 \u0645\u0631\u0628\u0648\u0637 \u2014 \u0648\u0644\u0651\u062F \u0631\u0645\u0632\u0627\u064B \u062C\u062F\u064A\u062F\u0627\u064B \u0644\u0631\u0628\u0637 \u062C\u0647\u0627\u0632 \u0622\u062E\u0631 (\u0635\u0627\u0644\u062D 10 \u062F\u0642\u0627\u0626\u0642)." : "\u0648\u0644\u0651\u062F \u0631\u0645\u0632\u0627\u064B \u0645\u0646 6 \u0623\u0631\u0642\u0627\u0645 \u0648\u0623\u062F\u062E\u0644\u0647 \u0641\u064A \u062A\u0637\u0628\u064A\u0642 \u0627\u0644\u0647\u0627\u062A\u0641 (\u0635\u0627\u0644\u062D 10 \u062F\u0642\u0627\u0626\u0642).";
+  }
+}
 function renderDevicesDropdown() {
   const sel = $2("device-select");
   const pill = $2("active-device-pill");
@@ -20836,8 +20872,9 @@ function renderDevicesDropdown() {
     sel.appendChild(opt);
     pill?.classList.remove("online");
     pill?.classList.add("offline");
-    if (statusText) statusText.textContent = "\u0644\u0627 \u064A\u0648\u062C\u062F \u0647\u0627\u062A\u0641 \u0645\u062A\u0635\u0644";
+    if (statusText) statusText.textContent = "\u0644\u0627 \u064A\u0648\u062C\u062F \u0647\u0627\u062A\u0641";
     unpairBtn?.classList.add("hidden");
+    renderOverviewStatus(null);
     return;
   }
   pairedDevices.forEach((dev) => {
@@ -20851,15 +20888,16 @@ function renderDevicesDropdown() {
   });
   const active = pairedDevices.find((d) => d.id === activeDeviceId) || pairedDevices[0];
   unpairBtn?.classList.remove("hidden");
+  renderOverviewStatus(active);
   if (active?.isOnline) {
     pill?.classList.add("online");
     pill?.classList.remove("offline");
-    const bat = active.batteryLevel >= 0 ? ` \u2022 \u0628\u0637\u0627\u0631\u064A\u0629 ${active.batteryLevel}%` : "";
-    if (statusText) statusText.textContent = `\u0645\u062A\u0635\u0644 \u0645\u0628\u0627\u0634\u0631${bat}`;
+    const bat = active.batteryLevel >= 0 ? ` \u2022 ${active.batteryLevel}%` : "";
+    if (statusText) statusText.textContent = `\u0645\u062A\u0635\u0644${bat}`;
   } else {
     pill?.classList.remove("online");
     pill?.classList.add("offline");
-    if (statusText) statusText.textContent = "\u0627\u0644\u0647\u0627\u062A\u0641 \u063A\u064A\u0631 \u0645\u062A\u0635\u0644 \u062D\u0627\u0644\u064A\u0627\u064B";
+    if (statusText) statusText.textContent = "\u063A\u064A\u0631 \u0645\u062A\u0635\u0644";
   }
 }
 $2("device-select")?.addEventListener("change", (e) => {
@@ -20868,6 +20906,9 @@ $2("device-select")?.addEventListener("change", (e) => {
 });
 $2("unpair-device-btn")?.addEventListener("click", async () => {
   if (!activeDeviceId) return;
+  const active = pairedDevices.find((d) => d.id === activeDeviceId);
+  const name4 = active?.deviceName || active?.model || "\u0647\u0630\u0627 \u0627\u0644\u0647\u0627\u062A\u0641";
+  if (!window.confirm(`\u0625\u0644\u063A\u0627\u0621 \u0631\u0628\u0637 \xAB${name4}\xBB\u061F \u0633\u062A\u062D\u062A\u0627\u062C \u0631\u0645\u0632 \u0631\u0628\u0637 \u062C\u062F\u064A\u062F\u0627\u064B \u0644\u0625\u0639\u0627\u062F\u0629 \u0648\u0635\u0644\u0647.`)) return;
   try {
     await authedFetch(`/api/devices/${encodeURIComponent(activeDeviceId)}`, { method: "DELETE" });
     showToast("\u062A\u0645 \u0625\u0644\u063A\u0627\u0621 \u0631\u0628\u0637 \u0627\u0644\u062C\u0647\u0627\u0632");
@@ -20898,8 +20939,11 @@ $2("copy-pair-code-btn")?.addEventListener("click", () => {
   }
 });
 async function capturePhoneScreen(silent = false) {
+  if (captureInFlight) return;
+  captureInFlight = true;
   try {
     const shot = await runPhoneCommand("take_screenshot", { maxWidth: 720, quality: 74 });
+    lastCaptureAt = Date.now();
     const img = $2("phone-screen-img");
     const placeholder = $2("phone-screen-placeholder");
     if (shot?.imageBase64 && img) {
@@ -20910,6 +20954,8 @@ async function capturePhoneScreen(silent = false) {
         deviceWidth: shot.deviceWidth || 1080,
         deviceHeight: shot.deviceHeight || 2400
       };
+      const overviewApp = $2("overview-active-app");
+      if (overviewApp && shot.activePackage) overviewApp.textContent = shot.activePackage;
       const metaBadge = $2("screen-meta-badge");
       if (metaBadge) {
         metaBadge.textContent = `${lastScreenMeta.deviceWidth}\xD7${lastScreenMeta.deviceHeight}${shot.activePackage ? " \u2022 " + shot.activePackage : ""}`;
@@ -20918,6 +20964,8 @@ async function capturePhoneScreen(silent = false) {
   } catch (err) {
     if (!silent) showToast(err.message);
     else stopLiveStream();
+  } finally {
+    captureInFlight = false;
   }
 }
 function stopLiveStream() {
@@ -20926,9 +20974,13 @@ function stopLiveStream() {
     liveStreamTimer = null;
   }
   const btn = $2("toggle-live-stream-btn");
-  if (btn) btn.textContent = "\u0628\u062F\u0621 \u0627\u0644\u0628\u062B \u0627\u0644\u0645\u062A\u062C\u062F\u062F \u0627\u0644\u062A\u0644\u0642\u0627\u0626\u064A";
+  if (btn) btn.textContent = "\u0627\u0644\u0628\u062B \u0627\u0644\u062A\u0644\u0642\u0627\u0626\u064A";
 }
 $2("capture-screen-btn")?.addEventListener("click", () => capturePhoneScreen(false));
+$2("placeholder-capture-btn")?.addEventListener("click", (e) => {
+  e.stopPropagation();
+  capturePhoneScreen(false);
+});
 $2("toggle-live-stream-btn")?.addEventListener("click", async () => {
   if (liveStreamTimer) {
     stopLiveStream();
@@ -20936,13 +20988,21 @@ $2("toggle-live-stream-btn")?.addEventListener("click", async () => {
   }
   const user = await ensureSignedIn();
   if (!user) return;
-  $2("toggle-live-stream-btn").textContent = "\u0625\u064A\u0642\u0627\u0641 \u0627\u0644\u0628\u062B \u0627\u0644\u062A\u0644\u0642\u0627\u0626\u064A \u25A0";
+  $2("toggle-live-stream-btn").textContent = "\u0625\u064A\u0642\u0627\u0641 \u0627\u0644\u0628\u062B \u25A0";
   await capturePhoneScreen(false);
   liveStreamTimer = setInterval(() => capturePhoneScreen(true), 1700);
 });
 $2("refresh-info-btn")?.addEventListener("click", async () => {
   try {
     const info = await runPhoneCommand("get_device_info", {});
+    const overviewName = $2("overview-device-name");
+    if (overviewName && info.deviceName) overviewName.textContent = info.deviceName;
+    const overviewBat = $2("overview-battery");
+    if (overviewBat && typeof info.batteryLevel === "number") {
+      overviewBat.textContent = `${info.batteryLevel}%`;
+    }
+    const overviewApp = $2("overview-active-app");
+    if (overviewApp && info.activePackage) overviewApp.textContent = info.activePackage;
     showToast(
       `${info.deviceName} \u2022 \u0623\u0646\u062F\u0631\u0648\u064A\u062F ${info.androidVersion} \u2022 \u0628\u0637\u0627\u0631\u064A\u0629 ${info.batteryLevel}%`
     );
@@ -21069,7 +21129,7 @@ $2("inspect-ui-btn")?.addEventListener("click", async () => {
     container.innerHTML = "";
     const nodes = tree.nodes || [];
     if (!nodes.length) {
-      container.innerHTML = '<div style="color: var(--text-muted);">\u0644\u0627 \u062A\u0648\u062C\u062F \u0639\u0646\u0627\u0635\u0631 \u0645\u0642\u0631\u0648\u0621\u0629 \u0641\u064A \u0627\u0644\u0646\u0627\u0641\u0630\u0629 \u0627\u0644\u062D\u0627\u0644\u064A\u0629.</div>';
+      container.innerHTML = '<div class="empty-state">\u0644\u0627 \u062A\u0648\u062C\u062F \u0639\u0646\u0627\u0635\u0631 \u0645\u0642\u0631\u0648\u0621\u0629 \u0641\u064A \u0627\u0644\u0646\u0627\u0641\u0630\u0629 \u0627\u0644\u062D\u0627\u0644\u064A\u0629.</div>';
       return;
     }
     nodes.forEach((n) => {
@@ -21124,7 +21184,7 @@ async function loadPhoneDirectory(dirPath) {
     container.innerHTML = "";
     const items = res.items || [];
     if (!items.length) {
-      container.innerHTML = '<div style="padding: 18px; color: var(--text-muted);">\u0627\u0644\u0645\u062C\u0644\u062F \u0641\u0627\u0631\u063A.</div>';
+      container.innerHTML = '<div class="empty-state">\u0627\u0644\u0645\u062C\u0644\u062F \u0641\u0627\u0631\u063A.</div>';
       return;
     }
     items.forEach((item) => {
@@ -21476,7 +21536,7 @@ function renderApiKeys(keys) {
   if (!box) return;
   box.innerHTML = "";
   if (!keys.length) {
-    box.innerHTML = '<div style="color: var(--text-muted); font-size: 0.85rem;">\u0644\u0627 \u062A\u0648\u062C\u062F \u0645\u0641\u0627\u062A\u064A\u062D \u0646\u0634\u0637\u0629 \u062D\u0627\u0644\u064A\u0627\u064B \u2014 \u0623\u0646\u0634\u0626 \u0645\u0641\u062A\u0627\u062D\u0627\u064B \u0644\u0631\u0628\u0637 \u062A\u0637\u0628\u064A\u0642\u0627\u062A \u0627\u0644\u0630\u0643\u0627\u0621 \u0627\u0644\u0627\u0635\u0637\u0646\u0627\u0639\u064A.</div>';
+    box.innerHTML = '<div class="empty-state">\u0644\u0627 \u062A\u0648\u062C\u062F \u0645\u0641\u0627\u062A\u064A\u062D \u0646\u0634\u0637\u0629 \u062D\u0627\u0644\u064A\u0627\u064B \u2014 \u0623\u0646\u0634\u0626 \u0645\u0641\u062A\u0627\u062D\u0627\u064B \u0644\u0631\u0628\u0637 \u062A\u0637\u0628\u064A\u0642\u0627\u062A \u0627\u0644\u0630\u0643\u0627\u0621 \u0627\u0644\u0627\u0635\u0637\u0646\u0627\u0639\u064A.</div>';
     return;
   }
   keys.forEach((k2) => {
@@ -21538,7 +21598,7 @@ function renderAutomations(items) {
   if (!box) return;
   box.innerHTML = "";
   if (!items.length) {
-    box.innerHTML = '<div style="color: var(--text-muted); font-size: 0.85rem;">\u0644\u0627 \u062A\u0648\u062C\u062F \u0627\u062E\u062A\u0635\u0627\u0631\u0627\u062A \u0645\u062D\u0641\u0648\u0638\u0629 \u0628\u0639\u062F.</div>';
+    box.innerHTML = '<div class="empty-state">\u0644\u0627 \u062A\u0648\u062C\u062F \u0627\u062E\u062A\u0635\u0627\u0631\u0627\u062A \u0645\u062D\u0641\u0648\u0638\u0629 \u0628\u0639\u062F.</div>';
     return;
   }
   items.forEach((item) => {
@@ -21556,7 +21616,7 @@ function renderAutomations(items) {
     const actions = document.createElement("div");
     actions.className = "toolbar-row";
     const runBtn = document.createElement("button");
-    runBtn.className = "btn btn-primary btn-sm";
+    runBtn.className = "btn btn-sm";
     runBtn.textContent = "\u062A\u0634\u063A\u064A\u0644";
     runBtn.addEventListener("click", async () => {
       try {
@@ -21602,7 +21662,7 @@ function renderCommandLogs(logs) {
   if (!box) return;
   box.innerHTML = "";
   if (!logs.length) {
-    box.innerHTML = '<div style="color: var(--text-muted); font-size: 0.85rem;">\u0644\u0645 \u062A\u064F\u0633\u062C\u0651\u0644 \u0623\u064A \u0623\u0648\u0627\u0645\u0631 \u0628\u0639\u062F.</div>';
+    box.innerHTML = '<div class="empty-state">\u0644\u0645 \u062A\u064F\u0633\u062C\u0651\u0644 \u0623\u064A \u0623\u0648\u0627\u0645\u0631 \u0628\u0639\u062F.</div>';
     return;
   }
   logs.forEach((log) => {

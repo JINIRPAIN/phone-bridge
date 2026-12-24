@@ -107,6 +107,133 @@ public final class AdbManager {
         return pairingInProgress;
     }
 
+    // ---- Auto-fill pairing code (accessibility watcher) ----
+    //
+    // Model: toggle ON = watcher active whenever the pairing screen is
+    // detected in Settings. No arming tap is required and re-pairing while
+    // already paired is legitimate. The old "armed window" below survives
+    // only as a status hint (startPairingFlow was used recently); it must
+    // never gate detection.
+
+    /** How long the (hint-only) armed marker lasts after starting pairing. */
+    public static final long AUTO_FILL_ARM_WINDOW_MS = 3 * 60 * 1000L;
+
+    // Persisted auto-fill diagnostics: state + timestamp + failure reason.
+    // The pairing code itself is NEVER stored here (see setAutoFillState).
+    public static final String AUTO_FILL_WAITING = "waiting";
+    public static final String AUTO_FILL_SCREEN_DETECTED = "screen_detected";
+    public static final String AUTO_FILL_CAPTURED = "captured";
+    public static final String AUTO_FILL_SUCCESS = "success";
+    public static final String AUTO_FILL_FAILED = "failed";
+    public static final String AUTO_FILL_ACCESSIBILITY_OFF = "accessibility_off";
+    public static final String AUTO_FILL_DISABLED = "disabled";
+
+    public boolean isAutoFillEnabled() {
+        return prefs().getBoolean("adbAutoFillEnabled", true);
+    }
+
+    public void setAutoFillEnabled(boolean enabled) {
+        prefs().edit().putBoolean("adbAutoFillEnabled", enabled).apply();
+        if (!enabled) {
+            disarmAutoFill();
+            setAutoFillState(AUTO_FILL_DISABLED, "");
+        } else if (BridgeAccessibilityService.isRunning()) {
+            setAutoFillState(AUTO_FILL_WAITING, "");
+        } else {
+            setAutoFillState(AUTO_FILL_ACCESSIBILITY_OFF, "");
+        }
+        broadcastState();
+    }
+
+    /** Last persisted auto-fill diagnostic state ("" if none recorded yet). */
+    public String getAutoFillState() {
+        return prefs().getString("adbAutoFillState", "");
+    }
+
+    /** When the persisted auto-fill state last changed (epoch ms, 0 = never). */
+    public long getAutoFillStateAt() {
+        return prefs().getLong("adbAutoFillStateAt", 0L);
+    }
+
+    /** Failure reason for AUTO_FILL_FAILED, otherwise "". Never the code. */
+    public String getAutoFillStateDetail() {
+        return prefs().getString("adbAutoFillStateDetail", "");
+    }
+
+    /**
+     * Records an auto-fill diagnostic transition and notifies the UI via
+     * ACTION_STATE_CHANGED. Writes only on an actual state/detail change so
+     * periodic rescans do not spam prefs. Any 6-digit sequence in the detail
+     * is scrubbed defensively: the pairing code must never be persisted.
+     */
+    public void setAutoFillState(String state, String detail) {
+        if (state == null || state.isEmpty()) return;
+        String safeDetail = detail == null ? "" : detail.trim()
+                .replaceAll("(?<!\\d)\\d{6}(?!\\d)", "••••••");
+        if (safeDetail.length() > 200) {
+            safeDetail = safeDetail.substring(0, 200);
+        }
+        if (state.equals(getAutoFillState())
+                && safeDetail.equals(getAutoFillStateDetail())) {
+            return;
+        }
+        prefs().edit()
+                .putString("adbAutoFillState", state)
+                .putString("adbAutoFillStateDetail", safeDetail)
+                .putLong("adbAutoFillStateAt", System.currentTimeMillis())
+                .apply();
+        broadcastState();
+    }
+
+    /** Arabic label for the persisted auto-fill state, for the Step 3 line. */
+    public String getAutoFillStateLabel() {
+        switch (getAutoFillState()) {
+            case AUTO_FILL_SCREEN_DETECTED:
+                return "تم رصد شاشة الإقران…";
+            case AUTO_FILL_CAPTURED:
+                return "تم التقاط الرمز، جارٍ الاقتران…";
+            case AUTO_FILL_SUCCESS:
+                return "تم الاقتران تلقائياً بنجاح ✓";
+            case AUTO_FILL_FAILED: {
+                String reason = getAutoFillStateDetail();
+                return "فشل: " + (reason.isEmpty() ? "سبب غير معروف" : reason)
+                        + " — افتح شاشة رمز الإقران من جديد لالتقاط رمز جديد تلقائياً";
+            }
+            case AUTO_FILL_ACCESSIBILITY_OFF:
+                return "خدمة تسهيل الاستخدام غير مفعّلة";
+            case AUTO_FILL_DISABLED:
+                return "متوقفة — اكتب الرمز في الإشعار يدوياً.";
+            case AUTO_FILL_WAITING:
+            default:
+                return "بانتظار فتح شاشة رمز الإقران";
+        }
+    }
+
+    /**
+     * Marks the hint-only armed window; no-op when disabled. Detection does
+     * NOT depend on this — the toggle alone activates the watcher.
+     */
+    public void armAutoFill(long windowMs) {
+        if (!isAutoFillEnabled()) return;
+        prefs().edit()
+                .putLong("adbAutoFillArmedUntil",
+                        System.currentTimeMillis() + Math.max(1000L, windowMs))
+                .apply();
+        broadcastState();
+    }
+
+    public void disarmAutoFill() {
+        prefs().edit().putLong("adbAutoFillArmedUntil", 0L).apply();
+        broadcastState();
+    }
+
+    /** Hint only (pairing flow started recently); never gates detection. */
+    public boolean isAutoFillArmed() {
+        return isAutoFillEnabled()
+                && prefs().getLong("adbAutoFillArmedUntil", 0L)
+                        > System.currentTimeMillis();
+    }
+
     public String getLastError() {
         return lastError;
     }
@@ -308,10 +435,24 @@ public final class AdbManager {
         executor.execute(() -> {
             try { identity(); } catch (Exception ignored) {}
         });
+        boolean autoFillReady = isAutoFillEnabled()
+                && BridgeAccessibilityService.isRunning();
+        if (isAutoFillEnabled()) {
+            // Hint marker only: the watcher is active whenever the toggle
+            // is on, with or without this flow ever being started.
+            armAutoFill(AUTO_FILL_ARM_WINDOW_MS);
+            setAutoFillState(autoFillReady
+                    ? AUTO_FILL_WAITING : AUTO_FILL_ACCESSIBILITY_OFF, "");
+        }
         postPairingNotification(
                 "اقتران ADB اللاسلكي",
-                "افتح: خيارات المطور ← تصحيح Wi-Fi ← إقران الجهاز برمز الإقران، "
-                        + "ثم اسحب الإشعارات واكتب الرمز المكون من 6 أرقام هنا دون مغادرة الشاشة.",
+                "افتح: خيارات المطور ← تصحيح Wi-Fi ← إقران الجهاز برمز الإقران. "
+                        + (autoFillReady
+                                ? "يعمل تلقائياً عند فتح شاشة رمز الإقران: سيتم التقاط "
+                                        + "الرمز وإتمام الاقتران دون كتابة. أو اسحب "
+                                        + "الإشعارات واكتب الرمز هنا يدوياً."
+                                : "ثم اسحب الإشعارات واكتب الرمز المكون من 6 أرقام هنا "
+                                        + "دون مغادرة الشاشة."),
                 true, false);
         openWirelessDebuggingSettings(uiContext);
     }
@@ -341,11 +482,33 @@ public final class AdbManager {
     }
 
     public void pairWithCodeAsync(String code, int manualPort, Callback callback) {
+        pairWithCodeAsync(code, manualPort, "", callback);
+    }
+
+    /**
+     * @param manualHost optional host hint (e.g. the IP shown on the pairing
+     *                   screen); loopback is still tried first.
+     */
+    public void pairWithCodeAsync(String code, int manualPort, String manualHost,
+                                  Callback callback) {
+        pairWithCodeAsync(code, manualPort, manualHost, false, callback);
+    }
+
+    /**
+     * @param fromAutoFill true when the accessibility watcher captured the
+     *                     code: the outcome is then recorded in the persisted
+     *                     auto-fill diagnostics (success / failed + reason).
+     *                     On failure the watcher stays active for a fresh
+     *                     code; only the exact failed code is deduped (~60s,
+     *                     in BridgeAccessibilityService).
+     */
+    public void pairWithCodeAsync(String code, int manualPort, String manualHost,
+                                  boolean fromAutoFill, Callback callback) {
         executor.execute(() -> {
             String message;
             boolean ok;
             try {
-                message = pairWithCode(code, manualPort);
+                message = pairWithCode(code, manualPort, manualHost);
                 ok = true;
             } catch (Exception e) {
                 ok = false;
@@ -353,10 +516,18 @@ public final class AdbManager {
                 lastError = message;
             }
             if (ok) {
+                disarmAutoFill();
+                if (fromAutoFill) setAutoFillState(AUTO_FILL_SUCCESS, "");
                 postPairingNotification("تم اقتران ADB بنجاح ✓", message, false, true);
             } else {
+                if (fromAutoFill) setAutoFillState(AUTO_FILL_FAILED, message);
+                boolean watcherActive = isAutoFillEnabled()
+                        && BridgeAccessibilityService.isRunning();
                 postPairingNotification("فشل اقتران ADB",
-                        message + " — افتح شاشة رمز الإقران من جديد واكتب الرمز الجديد هنا.",
+                        message + (watcherActive
+                                ? " — افتح شاشة رمز الإقران من جديد وسيتم التقاط "
+                                        + "الرمز الجديد تلقائياً، أو اكتبه هنا يدوياً."
+                                : " — افتح شاشة رمز الإقران من جديد واكتب الرمز الجديد هنا."),
                         true, false);
             }
             broadcastState();
@@ -366,7 +537,12 @@ public final class AdbManager {
 
     /** Blocking pairing; call off the UI thread. Returns a success message. */
     public String pairWithCode(String code, int manualPort) throws Exception {
-        String trimmed = code == null ? "" : code.replaceAll("\\D", "");
+        return pairWithCode(code, manualPort, "");
+    }
+
+    public String pairWithCode(String code, int manualPort, String manualHost)
+            throws Exception {
+        String trimmed = AdbPairingCodeParser.digitsOnly(code);
         if (trimmed.length() != 6) {
             throw new IllegalArgumentException("رمز الاقتران يجب أن يكون 6 أرقام");
         }
@@ -380,7 +556,14 @@ public final class AdbManager {
             AdbIdentity id = identity();
             List<Endpoint> attempts = new ArrayList<>();
             if (manualPort > 0) {
-                attempts.add(new Endpoint("127.0.0.1", manualPort, "manual"));
+                String hintHost = manualHost != null && !manualHost.trim().isEmpty()
+                        ? manualHost.trim() : "127.0.0.1";
+                attempts.add(new Endpoint(hintHost, manualPort, "manual"));
+                // Also try the NSD-discovered endpoint if it differs.
+                Endpoint discovered = pairingEndpoint;
+                if (discovered != null && discovered.port != manualPort) {
+                    attempts.add(discovered);
+                }
             } else {
                 Endpoint endpoint = waitForEndpoint(true, 25000);
                 if (endpoint == null) {
@@ -521,6 +704,14 @@ public final class AdbManager {
         out.put("adbPaired", isPaired());
         out.put("adbConnected", lastProbeConnected && connect != null);
         out.put("adbPairingInProgress", pairingInProgress);
+        out.put("adbAutoFillEnabled", isAutoFillEnabled());
+        // Hint only; the watcher is active whenever the toggle is on.
+        out.put("adbAutoFillArmed", isAutoFillArmed());
+        out.put("adbAutoFillWatcherActive", isAutoFillEnabled()
+                && BridgeAccessibilityService.isRunning());
+        out.put("adbAutoFillState", getAutoFillState());
+        out.put("adbAutoFillStateAt", getAutoFillStateAt());
+        out.put("adbAutoFillStateDetail", getAutoFillStateDetail());
         out.put("adbConnectPort", connect != null ? connect.port : 0);
         out.put("adbPairingPort", pairing != null ? pairing.port : 0);
         out.put("adbHost", connect != null ? connect.host : "");
