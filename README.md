@@ -106,6 +106,20 @@ Update `.firebaserc` and `firebase-applet-config.json` with your own Google Clou
 2. Build the client bundle (`npm run build`) and deploy the directory to Google Cloud Run with `gcloud run deploy`.
 3. Add the deployed Cloud Run URL to **Firebase Authentication → Authorized domains** if using Google Sign-In.
 
+### النشر على Render (استضافة مجانية بديلة)
+
+الخادم يُضبط بالكامل من متغيرات البيئة، فلا حاجة لتعديل الكود مع مشروع Firebase جديد:
+
+1. أنشئ مشروع Firebase جديداً، وفعّل **Firestore** (قاعدة `(default)`) وانشر `firestore.rules` عليها، وفعّل تسجيل الدخول بـGoogle في **Authentication**.
+2. أنشئ تطبيق ويب في المشروع وانسخ إعداداته العامة (`apiKey`/`authDomain`/`appId`/…).
+3. من **Project settings → Service accounts** ولّد مفتاحاً خاصاً (JSON) — هذا سرّ، لا يُرفع إلى GitHub أبداً.
+4. في Render: **New → Blueprint** واربط مستودع GitHub هذا (يقرأ `render.yaml`)، أو **New → Web Service** يدوياً: Build ‏`npm install && npm run build`، Start ‏`node server.js`، Health Check ‏`/api/health`.
+5. عيّن متغيرات البيئة في Render: `FIREBASE_SERVICE_ACCOUNT_JSON` (محتوى ملف المفتاح كاملاً)، `FIREBASE_PROJECT_ID`، `FIRESTORE_DATABASE_ID=(default)`، و`FIREBASE_API_KEY`/`FIREBASE_AUTH_DOMAIN`/`FIREBASE_APP_ID`/`FIREBASE_MESSAGING_SENDER_ID`/`FIREBASE_STORAGE_BUCKET` من إعدادات تطبيق الويب.
+6. أضف نطاق Render ‏(`<name>.onrender.com`) إلى **Firebase Authentication → Authorized domains**.
+7. بعد النشر: حدّث رابط الخادم في تطبيق الهاتف (الخطوة 2) إلى رابط Render، وأعد ربط الهاتف برمز جديد، وولّد مفتاح `pb_` جديداً من اللوحة وحدّث إعداد MCP (`<render-url>/mcp`).
+
+ملاحظة: خطة Render المجانية تنام بعد ~15 دقيقة خمول، فأول طلب بعدها يأخذ 30–60 ثانية حتى يستيقظ الخادم ويعيد الهاتف الاتصال.
+
 ## 4. Use `bridge-cli.mjs`
 
 Set environment variables and run commands:

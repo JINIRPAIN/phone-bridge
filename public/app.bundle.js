@@ -20607,9 +20607,24 @@ if (standaloneUrl.hostname === "127.0.0.1") {
   standaloneUrl.hostname = "localhost";
   window.location.replace(standaloneUrl.toString());
 }
-var app = initializeApp(firebase_applet_config_default);
-var auth = getAuth(app);
-var db = getFirestore(app, firebase_applet_config_default.firestoreDatabaseId);
+var app;
+var auth;
+var db;
+var firebaseReady = (async () => {
+  let config = firebase_applet_config_default;
+  try {
+    const resp = await fetch("/api/public-config");
+    if (resp.ok) {
+      const remote = await resp.json();
+      if (remote && remote.apiKey && remote.projectId) config = remote;
+    }
+  } catch (_) {
+  }
+  app = initializeApp(config);
+  auth = getAuth(app);
+  db = getFirestore(app, config.firestoreDatabaseId || "(default)");
+  onAuthStateChanged(auth, handleAuthStateChanged);
+})();
 var OperationType2 = {
   CREATE: "create",
   UPDATE: "update",
@@ -20619,7 +20634,7 @@ var OperationType2 = {
   WRITE: "write"
 };
 function handleFirestoreError(error, operationType, path) {
-  const u = auth.currentUser;
+  const u = auth?.currentUser;
   const errInfo = {
     error: error instanceof Error ? error.message : String(error),
     operationType,
@@ -20673,6 +20688,7 @@ if (window.self !== window.top) {
   showStandaloneAuthFallback("\u0623\u0646\u062A \u062A\u062A\u0635\u0641\u062D \u0645\u0646 \u0646\u0627\u0641\u0630\u0629 \u0645\u0639\u0627\u064A\u0646\u0629 \u0645\u062F\u0645\u062C\u0629 \u2014 \u0644\u062A\u0633\u062C\u064A\u0644 \u0627\u0644\u062F\u062E\u0648\u0644 \u0639\u0628\u0631 Google \u0627\u0641\u062A\u062D \u0627\u0644\u062A\u0637\u0628\u064A\u0642 \u0641\u064A \u0645\u062A\u0635\u0641\u062D \u0645\u0633\u062A\u0642\u0644.");
 }
 async function ensureSignedIn() {
+  await firebaseReady;
   if (auth.currentUser) {
     return auth.currentUser;
   }
@@ -20754,6 +20770,7 @@ document.querySelectorAll(".tab-btn").forEach((btn) => {
 $2("signin-btn")?.addEventListener("click", () => ensureSignedIn());
 $2("signout-btn")?.addEventListener("click", async () => {
   stopLiveStream();
+  await firebaseReady;
   await signOut(auth);
   showToast("\u062A\u0645 \u062A\u0633\u062C\u064A\u0644 \u0627\u0644\u062E\u0631\u0648\u062C");
 });
@@ -20766,7 +20783,7 @@ function cleanupListeners() {
   });
   unsubscribers = [];
 }
-onAuthStateChanged(auth, (user) => {
+function handleAuthStateChanged(user) {
   cleanupListeners();
   currentUser = user;
   if (!user) {
@@ -20841,7 +20858,7 @@ onAuthStateChanged(auth, (user) => {
       (err) => handleFirestoreError(err, OperationType2.LIST, "commandLogs")
     )
   );
-});
+}
 function renderOverviewStatus(active) {
   const name4 = $2("overview-device-name");
   const conn = $2("overview-connection");

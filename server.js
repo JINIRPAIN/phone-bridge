@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
 import { WebSocketServer } from 'ws';
-import { initializeApp, getApps } from 'firebase-admin/app';
+import { initializeApp, getApps, cert } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { getFirestore } from 'firebase-admin/firestore';
 
@@ -13,14 +13,64 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const firebaseConfigPath = path.join(__dirname, 'firebase-applet-config.json');
-const firebaseConfig = JSON.parse(fs.readFileSync(firebaseConfigPath, 'utf8'));
+const fileFirebaseConfig = fs.existsSync(firebaseConfigPath)
+  ? JSON.parse(fs.readFileSync(firebaseConfigPath, 'utf8'))
+  : {};
 
+// All Firebase settings can come from the environment (Render etc.), so a
+// new Firebase project needs no code change. Env wins over the bundled
+// firebase-applet-config.json; with no env set, behaviour is unchanged
+// (Cloud Run + ADC).
+function envOr(name, fallback) {
+  const value = process.env[name];
+  return value && value.trim() ? value.trim() : fallback;
+}
+
+const firebaseProjectId = envOr('FIREBASE_PROJECT_ID', fileFirebaseConfig.projectId);
+const firestoreDatabaseId = envOr(
+  'FIRESTORE_DATABASE_ID',
+  // A fresh Firebase project has the '(default)' database unless a named
+  // one was created; the bundled config names the old project's database.
+  process.env.FIREBASE_PROJECT_ID ? '(default)' : fileFirebaseConfig.firestoreDatabaseId,
+);
+
+// Public web config for the dashboard (public by design; security comes
+// from Firebase Auth + Firestore rules, not from hiding these values).
+const publicFirebaseConfig = {
+  apiKey: envOr('FIREBASE_API_KEY', fileFirebaseConfig.apiKey),
+  authDomain: envOr('FIREBASE_AUTH_DOMAIN', fileFirebaseConfig.authDomain),
+  projectId: firebaseProjectId,
+  appId: envOr('FIREBASE_APP_ID', fileFirebaseConfig.appId),
+  messagingSenderId: envOr('FIREBASE_MESSAGING_SENDER_ID', fileFirebaseConfig.messagingSenderId),
+  storageBucket: envOr('FIREBASE_STORAGE_BUCKET', fileFirebaseConfig.storageBucket),
+  firestoreDatabaseId,
+};
+
+function loadServiceAccount() {
+  const raw = process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
+  const b64 = process.env.FIREBASE_SERVICE_ACCOUNT_JSON_B64;
+  const text = raw && raw.trim()
+    ? raw
+    : b64 && b64.trim()
+      ? Buffer.from(b64.trim(), 'base64').toString('utf8')
+      : '';
+  if (!text) return null;
+  try {
+    return JSON.parse(text);
+  } catch (err) {
+    throw new Error('FIREBASE_SERVICE_ACCOUNT_JSON is not valid JSON: ' + err.message);
+  }
+}
+
+const serviceAccount = loadServiceAccount();
 const adminApp = getApps().length
   ? getApps()[0]
-  : initializeApp({ projectId: firebaseConfig.projectId });
+  : initializeApp(serviceAccount
+      ? { credential: cert(serviceAccount), projectId: firebaseProjectId || serviceAccount.project_id }
+      : { projectId: firebaseProjectId });
 
 const adminAuth = getAuth(adminApp);
-const adminDb = getFirestore(adminApp, firebaseConfig.firestoreDatabaseId);
+const adminDb = getFirestore(adminApp, firestoreDatabaseId);
 
 const app = express();
 app.disable('x-powered-by');
@@ -312,6 +362,12 @@ async function sendDeviceCommand(ownerId, requestedDeviceId, action, params = {}
 // that would let a stranger with only the URL watch activity.
 app.get('/api/health', (_req, res) => {
   res.json({ ok: true });
+});
+
+// Dashboard Firebase web config, injected from env at runtime so the same
+// bundle works against any Firebase project. Values are public by design.
+app.get('/api/public-config', (_req, res) => {
+  res.json(publicFirebaseConfig);
 });
 
 app.get('/downloads/phone-bridge.apk', (_req, res) => {
@@ -1046,7 +1102,11 @@ setInterval(() => {
 }, 28000).unref();
 
 const port = Number(process.env.PORT) || 8080;
-const host = process.env.K_SERVICE ? '0.0.0.0' : '127.0.0.1';
+// Cloud Run (K_SERVICE) and Render (PORT/RENDER) both require binding all
+// interfaces; plain local runs stay on loopback.
+const host = process.env.K_SERVICE || process.env.PORT || process.env.RENDER
+  ? '0.0.0.0'
+  : '127.0.0.1';
 
 server.listen(port, host, () => {
   console.log(`Server running at http://localhost:${port}`);

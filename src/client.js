@@ -26,9 +26,28 @@ if (standaloneUrl.hostname === '127.0.0.1') {
   window.location.replace(standaloneUrl.toString());
 }
 
-const app = initializeApp(firebaseConfig);
-const auth = getAuth(app);
-const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+// Firebase web config comes from the server at runtime (/api/public-config,
+// backed by env vars) so the same bundle works against a new Firebase
+// project on Render; the bundled config is the fallback (Cloud Run/local).
+let app;
+let auth;
+let db;
+const firebaseReady = (async () => {
+  let config = firebaseConfig;
+  try {
+    const resp = await fetch('/api/public-config');
+    if (resp.ok) {
+      const remote = await resp.json();
+      if (remote && remote.apiKey && remote.projectId) config = remote;
+    }
+  } catch (_) {
+    // Keep bundled fallback config.
+  }
+  app = initializeApp(config);
+  auth = getAuth(app);
+  db = getFirestore(app, config.firestoreDatabaseId || '(default)');
+  onAuthStateChanged(auth, handleAuthStateChanged);
+})();
 
 const OperationType = {
   CREATE: 'create',
@@ -40,7 +59,7 @@ const OperationType = {
 };
 
 function handleFirestoreError(error, operationType, path) {
-  const u = auth.currentUser;
+  const u = auth?.currentUser;
   const errInfo = {
     error: error instanceof Error ? error.message : String(error),
     operationType,
@@ -103,6 +122,7 @@ if (window.self !== window.top) {
 }
 
 async function ensureSignedIn() {
+  await firebaseReady;
   if (auth.currentUser) {
     return auth.currentUser;
   }
@@ -200,6 +220,7 @@ document.querySelectorAll('.tab-btn').forEach((btn) => {
 $('signin-btn')?.addEventListener('click', () => ensureSignedIn());
 $('signout-btn')?.addEventListener('click', async () => {
   stopLiveStream();
+  await firebaseReady;
   await signOut(auth);
   showToast('تم تسجيل الخروج');
 });
@@ -213,7 +234,7 @@ function cleanupListeners() {
   unsubscribers = [];
 }
 
-onAuthStateChanged(auth, (user) => {
+function handleAuthStateChanged(user) {
   cleanupListeners();
   currentUser = user;
 
@@ -298,7 +319,7 @@ onAuthStateChanged(auth, (user) => {
       (err) => handleFirestoreError(err, OperationType.LIST, 'commandLogs')
     )
   );
-});
+}
 
 function renderOverviewStatus(active) {
   const name = $('overview-device-name');

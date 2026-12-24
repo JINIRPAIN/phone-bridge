@@ -1,0 +1,35 @@
+# PhoneBridge on Render (free web service).
+# Blueprint: https://render.com/docs/blueprint-spec
+# Secrets are sync:false — set them in the Render dashboard, never commit them.
+# Note: the free plan sleeps after ~15 minutes without traffic; the first
+# request (and the phone's WebSocket reconnect) then takes ~30-60s to wake.
+services:
+  - type: web
+    name: phone-bridge
+    runtime: node
+    plan: free
+    buildCommand: npm install && npm run build
+    startCommand: node server.js
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      # Server credential: full Firebase service-account key JSON (secret).
+      - key: FIREBASE_SERVICE_ACCOUNT_JSON
+        sync: false
+      # Firebase project (new project, e.g. phone-bridge-sec-2026).
+      - key: FIREBASE_PROJECT_ID
+        sync: false
+      - key: FIRESTORE_DATABASE_ID
+        value: "(default)"
+      # Public Firebase web config for the dashboard (public by design).
+      - key: FIREBASE_API_KEY
+        sync: false
+      - key: FIREBASE_AUTH_DOMAIN
+        sync: false
+      - key: FIREBASE_APP_ID
+        sync: false
+      - key: FIREBASE_MESSAGING_SENDER_ID
+        sync: false
+      - key: FIREBASE_STORAGE_BUCKET
+        sync: false
