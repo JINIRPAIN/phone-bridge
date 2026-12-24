@@ -166,6 +166,11 @@ function summarizeAction(action, params = {}) {
       return `إعادة تسمية ${params.from || ''} إلى ${params.to || ''}`;
     case 'get_device_info':
       return 'تحديث معلومات وحالة الهاتف';
+    case 'adb_shell':
+      // Length only, like input_text: shell commands may embed secrets/paths.
+      return `تنفيذ أمر ADB shell (${String(params.command || '').length} حرف)`;
+    case 'adb_status':
+      return 'فحص حالة إقران واتصال ADB اللاسلكي';
     default:
       return `أمر: ${action}`;
   }
@@ -199,7 +204,30 @@ async function resolveOwnedDeviceId(ownerId, requestedDeviceId) {
   return snap.docs[0].id;
 }
 
-async function sendDeviceCommand(ownerId, requestedDeviceId, action, params = {}, source = 'web', timeoutMs = 18000) {
+// ADB shell commands can legitimately run longer than other phone commands.
+// Clamp the on-device timeout and give the server a few extra seconds to
+// receive the result before giving up on the WebSocket round-trip.
+function normalizeAdbShellTimeoutMs(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n) || n <= 0) return null;
+  return Math.min(Math.max(Math.round(n), 1000), 120000);
+}
+
+async function sendDeviceCommand(ownerId, requestedDeviceId, action, params = {}, source = 'web', timeoutMs = null) {
+  let effectiveParams = params || {};
+  let waitTimeoutMs = timeoutMs;
+  if (action === 'adb_shell') {
+    const shellTimeoutMs = normalizeAdbShellTimeoutMs(effectiveParams.timeoutMs);
+    if (shellTimeoutMs !== null) {
+      effectiveParams = { ...effectiveParams, timeoutMs: shellTimeoutMs };
+    }
+    if (waitTimeoutMs == null) {
+      waitTimeoutMs = (shellTimeoutMs ?? 30000) + 5000;
+    }
+  }
+  if (waitTimeoutMs == null) {
+    waitTimeoutMs = 18000;
+  }
   const deviceId = await resolveOwnedDeviceId(ownerId, requestedDeviceId);
   const conn = connectedDevices.get(deviceId);
   if (!conn || conn.ws.readyState !== 1) {
@@ -215,21 +243,21 @@ async function sendDeviceCommand(ownerId, requestedDeviceId, action, params = {}
   }
 
   const reqId = `cmd_${crypto.randomBytes(8).toString('hex')}`;
-  const summary = summarizeAction(action, params);
+  const summary = summarizeAction(action, effectiveParams);
 
   try {
     const result = await new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         conn.pending.delete(reqId);
         reject(new Error('انتهت مهلة انتظار استجابة الهاتف'));
-      }, timeoutMs);
+      }, waitTimeoutMs);
 
       conn.pending.set(reqId, { resolve, reject, timer });
       conn.ws.send(
         JSON.stringify({
           id: reqId,
           action,
-          params: params || {},
+          params: effectiveParams,
         }),
         (err) => {
           if (err) {
@@ -611,6 +639,29 @@ const MCP_TOOLS = [
       required: ['path'],
     },
   },
+  {
+    name: 'phone_adb_shell',
+    description: 'Run a shell command on the phone through its embedded wireless ADB connection, as the Android shell user (UID 2000) — more privileged than the app itself (e.g. pm, dumpsys, settings, appops, reading /sdcard/Android/data), but not root. Requires wireless debugging to be paired/connected in the PhoneBridge app; check phone_adb_status first if it fails. Returns stdout, stderr, and the exit code.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        deviceId: { type: 'string', description: 'Optional deviceId (defaults to active online phone)' },
+        command: { type: 'string', description: 'Shell command to run on the phone, e.g. "pm list packages -3" or "dumpsys battery"' },
+        timeoutMs: { type: 'number', description: 'Optional on-device timeout in ms (clamped to 1000–120000; default 30000)' },
+      },
+      required: ['command'],
+    },
+  },
+  {
+    name: 'phone_adb_status',
+    description: 'Check the embedded wireless ADB state on the phone: whether it is paired, currently connected, the pairing/connect ports and host, and the last ADB error if any.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        deviceId: { type: 'string', description: 'Optional deviceId (defaults to active online phone)' },
+      },
+    },
+  },
 ];
 
 app.get('/mcp', (_req, res) => {
@@ -742,6 +793,33 @@ app.post('/mcp', requireAuth, async (req, res) => {
           }, 'mcp');
         }
         content = [{ type: 'text', text: JSON.stringify(out.result, null, 2) }];
+      } else if (toolName === 'phone_adb_shell') {
+        const command = typeof args.command === 'string' ? args.command.trim() : '';
+        if (!command) {
+          throw new Error('phone_adb_shell requires a non-empty "command" string');
+        }
+        const shellParams = { command };
+        if (args.timeoutMs !== undefined) {
+          shellParams.timeoutMs = args.timeoutMs;
+        }
+        const out = await sendDeviceCommand(uid, args.deviceId, 'adb_shell', shellParams, 'mcp');
+        const r = out.result || {};
+        const stdout = typeof r.stdout === 'string' ? r.stdout : '';
+        const stderr = typeof r.stderr === 'string' ? r.stderr : '';
+        const combined = typeof r.output === 'string' ? r.output : '';
+        const header = [
+          `exitCode: ${typeof r.exitCode === 'number' ? r.exitCode : 'null'}`,
+          ...(typeof r.durationMs === 'number' ? [`durationMs: ${r.durationMs}`] : []),
+          ...(typeof r.adbConnected === 'boolean' ? [`adbConnected: ${r.adbConnected}`] : []),
+          ...(r.truncated ? ['truncated: true (output was cut off)'] : []),
+        ].join('\n');
+        const sections = stdout || stderr
+          ? `--- stdout ---\n${stdout || '(empty)'}\n--- stderr ---\n${stderr || '(empty)'}`
+          : `--- output ---\n${combined || '(empty)'}`;
+        content = [{ type: 'text', text: `${header}\n\n${sections}` }];
+      } else if (toolName === 'phone_adb_status') {
+        const out = await sendDeviceCommand(uid, args.deviceId, 'adb_status', {}, 'mcp');
+        content = [{ type: 'text', text: JSON.stringify(out.result, null, 2) }];
       } else {
         throw new Error(`Unknown MCP tool: ${toolName}`);
       }
@@ -869,6 +947,10 @@ wss.on('connection', async (ws, meta) => {
             activePackage: String(info.activePackage || '').slice(0, 160),
             accessibilityEnabled: Boolean(info.accessibilityEnabled),
             storageEnabled: Boolean(info.storageEnabled),
+            // Only overwrite when the phone reports them, so older app
+            // versions don't clear a previously persisted ADB state.
+            ...(typeof info.adbPaired === 'boolean' ? { adbPaired: info.adbPaired } : {}),
+            ...(typeof info.adbConnected === 'boolean' ? { adbConnected: info.adbConnected } : {}),
           },
           { merge: true }
         ).catch(() => {});

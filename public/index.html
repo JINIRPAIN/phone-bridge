@@ -3,6 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#050914" />
+  <meta name="color-scheme" content="dark" />
   <title>جسر الهاتف الذكي — رؤية الشاشة، إدارة الملفات، وربط الذكاء الاصطناعي</title>
   <meta name="description" content="اربط هاتفك الأندرويد سحابياً ومباشرة مع تطبيقات الذكاء الاصطناعي ولوحة التحكم لرؤية الشاشة والتفاعل معها وقراءة وكتابة الملفات تلقائياً." />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -105,6 +107,9 @@
         </button>
         <button type="button" class="tab-btn" data-tab="files-tab" id="tab-btn-files">
           مدير ومحرّر الملفات
+        </button>
+        <button type="button" class="tab-btn" data-tab="adb-tab" id="tab-btn-adb">
+          طرفية ADB (Shell)
         </button>
         <button type="button" class="tab-btn" data-tab="ai-mcp-tab" id="tab-btn-mcp">
           ربط الذكاء الاصطناعي (MCP / API)
@@ -252,7 +257,43 @@
       </div>
     </section>
 
-    <!-- TAB 3: AI Apps, MCP Server & Antigravity Integration -->
+    <!-- TAB 3: Wireless ADB Shell Terminal (UID 2000) -->
+    <section id="adb-tab" class="tab-panel hidden">
+      <div class="surface-card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">طرفية ADB اللاسلكية</h2>
+            <p class="card-desc">تنفيذ أوامر Shell على الهاتف بصلاحية مستخدم النظام <span class="mono">shell (UID 2000)</span> عبر اتصال ADB اللاسلكي المدمج في التطبيق — يتطلب إتمام الإقران والاتصال من تطبيق الهاتف أولاً.</p>
+          </div>
+          <div class="toolbar-row">
+            <span id="adb-status-pill" class="status-pill offline">
+              <span class="dot"></span>
+              <span id="adb-status-text">حالة ADB: غير معروفة</span>
+            </span>
+            <button id="adb-status-btn" type="button" class="btn btn-sm">فحص حالة ADB</button>
+          </div>
+        </div>
+
+        <div class="quick-dirs" aria-label="أوامر جاهزة">
+          <button type="button" class="btn btn-sm mono adb-preset-btn" data-command="id">id</button>
+          <button type="button" class="btn btn-sm mono adb-preset-btn" data-command="pm list packages -3">pm list packages -3</button>
+          <button type="button" class="btn btn-sm mono adb-preset-btn" data-command="dumpsys battery">dumpsys battery</button>
+          <button type="button" class="btn btn-sm mono adb-preset-btn" data-command="ls /sdcard/Android/data">ls /sdcard/Android/data</button>
+        </div>
+
+        <div class="toolbar-row">
+          <input id="adb-command-input" type="text" class="input mono" style="flex: 1; min-width: 220px;" placeholder="id" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="أمر ADB shell" />
+          <button id="adb-run-btn" type="button" class="btn btn-primary">تنفيذ الأمر</button>
+          <button id="adb-clear-btn" type="button" class="btn">مسح المخرجات</button>
+        </div>
+
+        <div id="adb-result-meta" style="margin-top: 10px; color: var(--text-muted); font-size: 0.82rem;">اكتب أمراً واضغط «تنفيذ الأمر» أو Enter — الأسهم ↑ ↓ لتصفح الأوامر السابقة.</div>
+
+        <pre id="adb-output" class="code-block" dir="ltr" style="min-height: 320px; max-height: 560px; overflow: auto; white-space: pre-wrap; word-break: break-word;">جاهز — ستظهر مخرجات الأوامر هنا.</pre>
+      </div>
+    </section>
+
+    <!-- TAB 4: AI Apps, MCP Server & Antigravity Integration -->
     <section id="ai-mcp-tab" class="tab-panel hidden">
       <div class="two-col-grid">
         <div class="surface-card">
@@ -283,7 +324,7 @@
           <div class="card-header">
             <div>
               <h2 class="card-title">إعداد الربط الجاهز (Model Context Protocol — MCP)</h2>
-              <p class="card-desc">يدعم الخادم بروتوكول MCP القياسي عبر HTTP مباشرة بتسع أدوات جاهزة للشاشة واللمس والملفات.</p>
+              <p class="card-desc">يدعم الخادم بروتوكول MCP القياسي عبر HTTP مباشرة بإحدى عشرة أداة جاهزة للشاشة واللمس والملفات وطرفية ADB.</p>
             </div>
             <button id="copy-mcp-config-btn" type="button" class="btn btn-sm">نسخ إعداد MCP</button>
           </div>
@@ -296,7 +337,7 @@
       </div>
     </section>
 
-    <!-- TAB 4: Saved Automations & Real-Time Audit Log -->
+    <!-- TAB 5: Saved Automations & Real-Time Audit Log -->
     <section id="automations-tab" class="tab-panel hidden">
       <div class="two-col-grid">
         <div class="surface-card">

@@ -813,7 +813,139 @@ $('upload-file-input')?.addEventListener('change', async (e) => {
 });
 
 // ============================================================================
-// TAB 3: AI Apps & MCP Configuration
+// TAB 3: Wireless ADB Shell Terminal (UID 2000)
+// ============================================================================
+let adbCommandHistory = [];
+let adbHistoryIndex = -1;
+let adbOutputStarted = false;
+
+function renderAdbStatus(status) {
+  const pill = $('adb-status-pill');
+  const text = $('adb-status-text');
+  if (!pill || !text) return;
+  pill.classList.toggle('online', Boolean(status?.adbConnected));
+  pill.classList.toggle('offline', !status?.adbConnected);
+  if (status?.adbConnected) {
+    const port = status.adbConnectPort ? ` :${status.adbConnectPort}` : '';
+    text.textContent = `ADB متصل${port}`;
+  } else if (status?.adbPaired) {
+    text.textContent = 'ADB مقترن — غير متصل حالياً';
+  } else {
+    text.textContent = 'ADB غير مقترن بعد';
+  }
+  pill.title = status?.adbLastError ? `آخر خطأ: ${status.adbLastError}` : '';
+}
+
+async function refreshAdbStatus(silent = false) {
+  try {
+    const status = await runPhoneCommand('adb_status', {});
+    renderAdbStatus(status);
+    return status;
+  } catch (err) {
+    const text = $('adb-status-text');
+    if (text) text.textContent = 'تعذر فحص حالة ADB';
+    if (!silent) showToast(err.message);
+    return null;
+  }
+}
+
+function appendAdbOutput(text) {
+  const out = $('adb-output');
+  if (!out) return;
+  if (!adbOutputStarted) {
+    out.textContent = '';
+    adbOutputStarted = true;
+  }
+  out.textContent += text;
+  out.scrollTop = out.scrollHeight;
+}
+
+function withTrailingNewline(text) {
+  return text.endsWith('\n') ? text : text + '\n';
+}
+
+async function runAdbCommand(rawCommand) {
+  const command = String(rawCommand || '').trim();
+  if (!command) return showToast('اكتب أمراً أولاً');
+  const runBtn = $('adb-run-btn');
+  const meta = $('adb-result-meta');
+  adbCommandHistory.push(command);
+  adbHistoryIndex = adbCommandHistory.length;
+  appendAdbOutput(`$ ${command}\n`);
+  if (meta) meta.textContent = 'جارٍ تنفيذ الأمر على الهاتف…';
+  if (runBtn) runBtn.disabled = true;
+  try {
+    const res = await runPhoneCommand('adb_shell', { command });
+    const stdout = typeof res?.stdout === 'string' ? res.stdout : '';
+    const stderr = typeof res?.stderr === 'string' ? res.stderr : '';
+    if (stdout) appendAdbOutput(withTrailingNewline(stdout));
+    if (stderr) appendAdbOutput(`[stderr]\n${withTrailingNewline(stderr)}`);
+    if (!stdout && !stderr) {
+      appendAdbOutput(res?.output ? withTrailingNewline(String(res.output)) : '(لا توجد مخرجات)\n');
+    }
+    const exitCode = typeof res?.exitCode === 'number' ? res.exitCode : null;
+    appendAdbOutput(`[exit code: ${exitCode === null ? '—' : exitCode}]\n\n`);
+    if (meta) {
+      const parts = [`رمز الخروج: ${exitCode === null ? 'غير معروف' : exitCode}`];
+      if (typeof res?.durationMs === 'number') parts.push(`المدة: ${res.durationMs} مللي ثانية`);
+      if (res?.truncated) parts.push('تنبيه: تم اقتطاع المخرجات الطويلة');
+      meta.textContent = parts.join(' • ');
+    }
+    if (res?.adbConnected) {
+      renderAdbStatus({ adbConnected: true, adbPaired: true });
+    }
+  } catch (err) {
+    appendAdbOutput(`[error] ${err.message}\n\n`);
+    if (meta) meta.textContent = 'فشل تنفيذ الأمر';
+    showToast(err.message);
+  } finally {
+    if (runBtn) runBtn.disabled = false;
+    $('adb-command-input')?.focus();
+  }
+}
+
+$('tab-btn-adb')?.addEventListener('click', () => {
+  // Only auto-check when signed in, so browsing tabs never pops a sign-in.
+  if (currentUser) refreshAdbStatus(true);
+});
+
+$('adb-status-btn')?.addEventListener('click', () => refreshAdbStatus(false));
+
+$('adb-run-btn')?.addEventListener('click', () => runAdbCommand($('adb-command-input')?.value));
+
+$('adb-clear-btn')?.addEventListener('click', () => {
+  const out = $('adb-output');
+  if (out) out.textContent = 'جاهز — ستظهر مخرجات الأوامر هنا.';
+  adbOutputStarted = false;
+  const meta = $('adb-result-meta');
+  if (meta) meta.textContent = 'تم مسح المخرجات.';
+});
+
+document.querySelectorAll('.adb-preset-btn').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const input = $('adb-command-input');
+    if (input) input.value = btn.dataset.command || '';
+    runAdbCommand(btn.dataset.command);
+  });
+});
+
+$('adb-command-input')?.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    runAdbCommand(e.target.value);
+  } else if (e.key === 'ArrowUp' && adbCommandHistory.length) {
+    e.preventDefault();
+    adbHistoryIndex = Math.max(0, adbHistoryIndex - 1);
+    e.target.value = adbCommandHistory[adbHistoryIndex] || '';
+  } else if (e.key === 'ArrowDown' && adbCommandHistory.length) {
+    e.preventDefault();
+    adbHistoryIndex = Math.min(adbCommandHistory.length, adbHistoryIndex + 1);
+    e.target.value = adbCommandHistory[adbHistoryIndex] || '';
+  }
+});
+
+// ============================================================================
+// TAB 4: AI Apps & MCP Configuration
 // ============================================================================
 function updateIntegrationSnippets() {
   const origin = window.location.origin;
@@ -913,7 +1045,7 @@ function renderApiKeys(keys) {
 }
 
 // ============================================================================
-// TAB 4: Saved Automations (Direct Browser Firestore Writes) & Command Logs
+// TAB 5: Saved Automations (Direct Browser Firestore Writes) & Command Logs
 // ============================================================================
 $('automation-form')?.addEventListener('submit', async (e) => {
   e.preventDefault();

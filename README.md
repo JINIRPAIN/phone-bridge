@@ -2,6 +2,10 @@
 
 Automated Android phone ↔ cloud web dashboard bridge using official Android APIs (`AccessibilityService` + `MANAGE_EXTERNAL_STORAGE`), a Node.js/Express/WebSocket/Firestore backend, a browser dashboard, a CLI connector (`bridge-cli.mjs`), and a Streamable HTTP MCP endpoint (`/mcp`).
 
+It also embeds a **full ADB Wireless engine inside the APK** (no Shizuku, no Termux, no PC): notification inline-reply pairing, mDNS/NSD discovery of `_adb-tls-pairing._tcp` / `_adb-tls-connect._tcp`, TLS 1.3 + SPAKE2 pairing, and ADB shell (UID 2000) exposed in the web dashboard terminal, the MCP server (`phone_adb_shell`), and the CLI (`bridge-cli.mjs shell ...`).
+
+Since v1.2.0 both the Android app and the web dashboard share a **blurry-glass (glassmorphism) interface**: deep-navy aurora gradient background with soft teal/violet glows, frosted translucent cards (`backdrop-filter` on web; translucent gradients + RenderEffect blur on Android 12+), teal→cyan gradient primary buttons, and glass inputs/badges — styling only, no functional changes.
+
 ## Project Structure
 
 ```text
@@ -20,7 +24,16 @@ Automated Android phone ↔ cloud web dashboard bridge using official Android AP
 │           ├── BridgeAccessibilityService.java         # Screenshots, UI tree, tap/swipe/nav/input_text
 │           ├── FileBridge.java                         # Shared-storage list/read/write/mkdir/delete/rename
 │           ├── WsClient.java                           # RFC 6455 TLS WebSocket client with keepalive ping
-│           └── BootReceiver.java                       # Auto-start on device boot
+│           ├── BootReceiver.java                       # Auto-start on device boot
+│           ├── AdbManager.java                         # NSD discovery, pairing orchestration, shell/status API
+│           ├── AdbPairingReceiver.java                 # Notification RemoteInput pairing-code receiver
+│           ├── AdbPairingClient.java                   # TLS+SPAKE2 pairing, PeerInfo exchange
+│           ├── AdbClient.java                          # CNXN/STLS/TLS connect + shell,v2,raw execution
+│           ├── AdbIdentity.java                        # RSA keypair + self-signed cert, TLS exporter
+│           ├── AdbCrypto.java                          # HKDF/AES-GCM, Android pubkey, cert DER builder
+│           ├── Spake25519.java                         # BoringSSL-compatible SPAKE2 over Edwards25519
+│           └── AdbPacket.java                          # ADB 24-byte packet codec
+│   └── tests/AdbOfflineTest.java                       # Offline JVM tests for the ADB crypto/protocol
 ├── src/
 │   └── client.js                                       # Web dashboard client source (bundled by esbuild)
 ├── public/
@@ -48,7 +61,7 @@ Automated Android phone ↔ cloud web dashboard bridge using official Android AP
 
 Prerequisites:
 - JDK 11+ (`javac`, `keytool`)
-- Android SDK with `build-tools/35.0.0` and `platforms/android-35/android.jar` (update `BUILD_TOOLS` / `ANDROID_JAR` in `android-app/build-apk.sh` if installed elsewhere)
+- Android SDK with `build-tools/35.0.0` and `platforms/android-35/android.jar`. The build script looks at `$ANDROID_SDK_ROOT` / `$ANDROID_HOME`, then `~/workspace/android-sdk`, then `/opt/android-sdk`; override with `BUILD_TOOLS_VERSION`, `ANDROID_PLATFORM`, `OUT_APK`, `KEYSTORE_PATH` env vars. No external Java dependencies are needed — the ADB engine is pure Java on platform TLS.
 - Python 3
 
 Build command:
@@ -105,4 +118,66 @@ node bridge-cli.mjs tap 500 800
 node bridge-cli.mjs apps
 node bridge-cli.mjs open com.example.app
 node bridge-cli.mjs ls /sdcard/Download
+node bridge-cli.mjs adb-status
+node bridge-cli.mjs shell id
+node bridge-cli.mjs shell pm list packages -3
+node bridge-cli.mjs shell ls /sdcard/Android/data
 ```
+
+## 5. Embedded ADB Wireless (Shell UID 2000)
+
+PhoneBridge pairs with the phone's own `adbd` over Android 11+ Wireless
+debugging and then runs shell commands as the `shell` user (UID 2000) —
+`pm`, `dumpsys`, `screencap`, `input`, reading/writing
+`/sdcard/Android/data`, etc. No Shizuku, Termux, or computer is involved.
+
+### Pairing flow (notification inline reply)
+
+1. In the app, tap **بدء اقتران ADB عبر الإشعار** (Step 3 card). The app posts
+   a high-priority notification with an inline reply field, starts NSD
+   discovery for `_adb-tls-pairing._tcp`, and opens developer settings.
+2. Enable **Wireless debugging**, tap **Pair device with pairing code**. A
+   6-digit code and an `IP:port` are shown. **Do not leave this screen** —
+   leaving cancels the code.
+3. Pull down the notification shade, type the 6-digit code into the
+   PhoneBridge notification reply, and send. The app discovers the pairing
+   port automatically (mDNS), connects over TLS 1.3 with its own RSA
+   certificate, runs the SPAKE2 exchange bound to the TLS exporter, and
+   exchanges encrypted `PeerInfo` so `adbd` stores the app's public key.
+4. After pairing, the app discovers `_adb-tls-connect._tcp`, tracks port
+   changes, and reconnects automatically whenever wireless debugging
+   reappears. A manual code/port fallback is available in the app if
+   notifications are unavailable.
+
+Notes:
+- Wireless debugging turns itself off on reboot and usually when Wi-Fi
+  disconnects; re-enable it in developer options and the app reconnects on
+  its own (the pairing itself persists).
+- Pairing needs the TLS keying-material exporter: public API on
+  **Android 12+ (API 31+)**; on Android 11 (API 30) the app falls back to
+  Conscrypt internals via reflection, which some ROMs block.
+- The ADB private key is stored in app-private storage, wrapped with an
+  Android Keystore AES-GCM key when available.
+
+### Using the shell
+
+- **Web dashboard:** «طرفية ADB (Shell)» tab — status pill, preset commands,
+  terminal with stdout/stderr/exit code.
+- **MCP:** `phone_adb_shell` (required `command`, optional `deviceId`,
+  `timeoutMs`) and `phone_adb_status`.
+- **CLI:** `node bridge-cli.mjs shell <command...>` (exit code propagates),
+  `node bridge-cli.mjs adb-status`.
+- **REST:** `POST /api/v1/command` with `action: "adb_shell"`,
+  `params: {command, timeoutMs?, stdin?, binary?}` or `action: "adb_status"`.
+  Output is capped at 256 KB per stream (`truncated` flag), default timeout
+  30 s (max 120 s).
+
+### Security implications
+
+> **A `pb_` API key (or a signed-in dashboard session) now means full ADB
+> shell access to the phone** — not root, but UID 2000 can read/write most
+> of shared storage including `/sdcard/Android/data`, install/uninstall
+> packages via `pm`, change settings, inject input, and capture the screen.
+> Treat API keys like passwords, revoke unused keys, and only pair on
+> phones you own. Shell commands are logged by length only, not content.
+

@@ -18,6 +18,8 @@
  *   node bridge-cli.mjs ls [path]
  *   node bridge-cli.mjs cat <path>
  *   node bridge-cli.mjs write <path> <textContent>
+ *   node bridge-cli.mjs shell <command...>   (ADB shell, UID 2000; exits with the remote exit code)
+ *   node bridge-cli.mjs adb-status
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -158,7 +160,38 @@ async function main() {
     return;
   }
 
-  console.log('Commands: devices, status, screenshot, ui, tap, swipe, key, type, apps, open, ls, cat, write');
+  if (cmd === 'shell') {
+    const command = args.join(' ').trim();
+    if (!command) {
+      throw new Error('Usage: node bridge-cli.mjs shell <command...>');
+    }
+    const out = await callApi('/api/v1/command', 'POST', { action: 'adb_shell', params: { command } });
+    const result = out.result || {};
+    const stdout = typeof result.stdout === 'string' ? result.stdout : '';
+    const stderr = typeof result.stderr === 'string' ? result.stderr : '';
+    if (stdout || stderr) {
+      if (stdout) process.stdout.write(stdout);
+      if (stderr) process.stderr.write(stderr);
+    } else if (typeof result.output === 'string' && result.output) {
+      process.stdout.write(result.output);
+    }
+    if (result.truncated) {
+      process.stderr.write('[phone-bridge] output truncated\n');
+    }
+    // Mirror the remote exit code; a null code (timeout/killed) is a failure.
+    process.exitCode = typeof result.exitCode === 'number' && result.exitCode >= 0
+      ? result.exitCode
+      : 1;
+    return;
+  }
+
+  if (cmd === 'adb-status') {
+    const out = await callApi('/api/v1/command', 'POST', { action: 'adb_status', params: {} });
+    console.log(JSON.stringify(out.result ?? out, null, 2));
+    return;
+  }
+
+  console.log('Commands: devices, status, screenshot, ui, tap, swipe, key, type, apps, open, ls, cat, write, shell, adb-status');
 }
 
 main().catch((err) => {

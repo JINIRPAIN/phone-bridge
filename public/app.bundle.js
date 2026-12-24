@@ -21297,6 +21297,128 @@ $2("upload-file-input")?.addEventListener("change", async (e) => {
   };
   reader.readAsDataURL(file);
 });
+var adbCommandHistory = [];
+var adbHistoryIndex = -1;
+var adbOutputStarted = false;
+function renderAdbStatus(status) {
+  const pill = $2("adb-status-pill");
+  const text = $2("adb-status-text");
+  if (!pill || !text) return;
+  pill.classList.toggle("online", Boolean(status?.adbConnected));
+  pill.classList.toggle("offline", !status?.adbConnected);
+  if (status?.adbConnected) {
+    const port = status.adbConnectPort ? ` :${status.adbConnectPort}` : "";
+    text.textContent = `ADB \u0645\u062A\u0635\u0644${port}`;
+  } else if (status?.adbPaired) {
+    text.textContent = "ADB \u0645\u0642\u062A\u0631\u0646 \u2014 \u063A\u064A\u0631 \u0645\u062A\u0635\u0644 \u062D\u0627\u0644\u064A\u0627\u064B";
+  } else {
+    text.textContent = "ADB \u063A\u064A\u0631 \u0645\u0642\u062A\u0631\u0646 \u0628\u0639\u062F";
+  }
+  pill.title = status?.adbLastError ? `\u0622\u062E\u0631 \u062E\u0637\u0623: ${status.adbLastError}` : "";
+}
+async function refreshAdbStatus(silent = false) {
+  try {
+    const status = await runPhoneCommand("adb_status", {});
+    renderAdbStatus(status);
+    return status;
+  } catch (err) {
+    const text = $2("adb-status-text");
+    if (text) text.textContent = "\u062A\u0639\u0630\u0631 \u0641\u062D\u0635 \u062D\u0627\u0644\u0629 ADB";
+    if (!silent) showToast(err.message);
+    return null;
+  }
+}
+function appendAdbOutput(text) {
+  const out = $2("adb-output");
+  if (!out) return;
+  if (!adbOutputStarted) {
+    out.textContent = "";
+    adbOutputStarted = true;
+  }
+  out.textContent += text;
+  out.scrollTop = out.scrollHeight;
+}
+function withTrailingNewline(text) {
+  return text.endsWith("\n") ? text : text + "\n";
+}
+async function runAdbCommand(rawCommand) {
+  const command = String(rawCommand || "").trim();
+  if (!command) return showToast("\u0627\u0643\u062A\u0628 \u0623\u0645\u0631\u0627\u064B \u0623\u0648\u0644\u0627\u064B");
+  const runBtn = $2("adb-run-btn");
+  const meta = $2("adb-result-meta");
+  adbCommandHistory.push(command);
+  adbHistoryIndex = adbCommandHistory.length;
+  appendAdbOutput(`$ ${command}
+`);
+  if (meta) meta.textContent = "\u062C\u0627\u0631\u064D \u062A\u0646\u0641\u064A\u0630 \u0627\u0644\u0623\u0645\u0631 \u0639\u0644\u0649 \u0627\u0644\u0647\u0627\u062A\u0641\u2026";
+  if (runBtn) runBtn.disabled = true;
+  try {
+    const res = await runPhoneCommand("adb_shell", { command });
+    const stdout = typeof res?.stdout === "string" ? res.stdout : "";
+    const stderr = typeof res?.stderr === "string" ? res.stderr : "";
+    if (stdout) appendAdbOutput(withTrailingNewline(stdout));
+    if (stderr) appendAdbOutput(`[stderr]
+${withTrailingNewline(stderr)}`);
+    if (!stdout && !stderr) {
+      appendAdbOutput(res?.output ? withTrailingNewline(String(res.output)) : "(\u0644\u0627 \u062A\u0648\u062C\u062F \u0645\u062E\u0631\u062C\u0627\u062A)\n");
+    }
+    const exitCode = typeof res?.exitCode === "number" ? res.exitCode : null;
+    appendAdbOutput(`[exit code: ${exitCode === null ? "\u2014" : exitCode}]
+
+`);
+    if (meta) {
+      const parts = [`\u0631\u0645\u0632 \u0627\u0644\u062E\u0631\u0648\u062C: ${exitCode === null ? "\u063A\u064A\u0631 \u0645\u0639\u0631\u0648\u0641" : exitCode}`];
+      if (typeof res?.durationMs === "number") parts.push(`\u0627\u0644\u0645\u062F\u0629: ${res.durationMs} \u0645\u0644\u0644\u064A \u062B\u0627\u0646\u064A\u0629`);
+      if (res?.truncated) parts.push("\u062A\u0646\u0628\u064A\u0647: \u062A\u0645 \u0627\u0642\u062A\u0637\u0627\u0639 \u0627\u0644\u0645\u062E\u0631\u062C\u0627\u062A \u0627\u0644\u0637\u0648\u064A\u0644\u0629");
+      meta.textContent = parts.join(" \u2022 ");
+    }
+    if (res?.adbConnected) {
+      renderAdbStatus({ adbConnected: true, adbPaired: true });
+    }
+  } catch (err) {
+    appendAdbOutput(`[error] ${err.message}
+
+`);
+    if (meta) meta.textContent = "\u0641\u0634\u0644 \u062A\u0646\u0641\u064A\u0630 \u0627\u0644\u0623\u0645\u0631";
+    showToast(err.message);
+  } finally {
+    if (runBtn) runBtn.disabled = false;
+    $2("adb-command-input")?.focus();
+  }
+}
+$2("tab-btn-adb")?.addEventListener("click", () => {
+  if (currentUser) refreshAdbStatus(true);
+});
+$2("adb-status-btn")?.addEventListener("click", () => refreshAdbStatus(false));
+$2("adb-run-btn")?.addEventListener("click", () => runAdbCommand($2("adb-command-input")?.value));
+$2("adb-clear-btn")?.addEventListener("click", () => {
+  const out = $2("adb-output");
+  if (out) out.textContent = "\u062C\u0627\u0647\u0632 \u2014 \u0633\u062A\u0638\u0647\u0631 \u0645\u062E\u0631\u062C\u0627\u062A \u0627\u0644\u0623\u0648\u0627\u0645\u0631 \u0647\u0646\u0627.";
+  adbOutputStarted = false;
+  const meta = $2("adb-result-meta");
+  if (meta) meta.textContent = "\u062A\u0645 \u0645\u0633\u062D \u0627\u0644\u0645\u062E\u0631\u062C\u0627\u062A.";
+});
+document.querySelectorAll(".adb-preset-btn").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const input = $2("adb-command-input");
+    if (input) input.value = btn.dataset.command || "";
+    runAdbCommand(btn.dataset.command);
+  });
+});
+$2("adb-command-input")?.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") {
+    e.preventDefault();
+    runAdbCommand(e.target.value);
+  } else if (e.key === "ArrowUp" && adbCommandHistory.length) {
+    e.preventDefault();
+    adbHistoryIndex = Math.max(0, adbHistoryIndex - 1);
+    e.target.value = adbCommandHistory[adbHistoryIndex] || "";
+  } else if (e.key === "ArrowDown" && adbCommandHistory.length) {
+    e.preventDefault();
+    adbHistoryIndex = Math.min(adbCommandHistory.length, adbHistoryIndex + 1);
+    e.target.value = adbCommandHistory[adbHistoryIndex] || "";
+  }
+});
 function updateIntegrationSnippets() {
   const origin = window.location.origin;
   const sampleKey = latestGeneratedApiKey || "pb_YOUR_GENERATED_KEY";

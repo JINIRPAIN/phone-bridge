@@ -88,6 +88,10 @@ public class BridgeForegroundService extends Service {
         }
 
         shouldRun = true;
+        try {
+            AdbManager.get(this).startDiscoveryIfPaired();
+        } catch (Exception ignored) {
+        }
         if (wsClient == null || !wsClient.isOpen()) {
             connectWebSocket();
         }
@@ -347,6 +351,12 @@ public class BridgeForegroundService extends Service {
                         params.optString("to", "")
                 );
 
+            case "adb_shell":
+                return AdbManager.get(this).shell(params);
+
+            case "adb_status":
+                return AdbManager.get(this).statusJson(true);
+
             default:
                 throw new IllegalArgumentException("أمر غير معروف: " + action);
         }
@@ -383,6 +393,16 @@ public class BridgeForegroundService extends Service {
             info.put("activePackage", "");
         }
         info.put("storage", FileBridge.getStorageStats());
+        try {
+            JSONObject adb = AdbManager.get(this).cachedStatusJson();
+            info.put("adbPaired", adb.optBoolean("adbPaired", false));
+            info.put("adbConnected", adb.optBoolean("adbConnected", false));
+            info.put("adbConnectPort", adb.optInt("adbConnectPort", 0));
+            info.put("adbPairingPort", adb.optInt("adbPairingPort", 0));
+        } catch (Exception ignored) {
+            info.put("adbPaired", false);
+            info.put("adbConnected", false);
+        }
         return info;
     }
 
